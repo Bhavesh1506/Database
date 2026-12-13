@@ -9,6 +9,7 @@ mod heap;
 mod index;
 pub use index::{IndexId, IndexInfo, IndexStats};
 mod row;
+pub mod sql;
 pub use catalog::{Table, TableId};
 pub use database::Database;
 pub use heap::RowId;
