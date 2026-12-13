@@ -73,3 +73,49 @@ The shared reference `&self` allows two guards on one page. RefCell checks at ru
 - How can a dirty frame be eligible for eviction without losing its changes?
 - Why must a failed write leave the old mapping in place?
 - How would exposing an unrestricted mutable page reference let a caller break the page table?
+
+## Phase 3 • From a table to bytes
+
+Run `cargo run --bin relational_demo` and open [relational_demo.rs](../src/bin/relational_demo.rs). A **table** is the logical collection you address by name or ID. Its **schema** tells you each column's name, type and whether a value can be missing. A **row** supplies those values in order. A **catalog** remembers the definitions so reopening the file needs no caller-provided schema.
+
+A **heap file** stores rows wherever space is available. It has no sorting key. In StrataDB the tables share one physical file. Pages from different tables may alternate. HeapTable keeps a list of its pages and how much space a new record could use in each. The physical address of a row can stay the same while other rows move during compaction.
+
+### Follow Ada through the demo
+
+1. [Database::create_table](../src/database.rs) uses [Table::encode](../src/catalog.rs) to write the users definition to page 1 and notes to page 2. These descriptor pages are the persistent catalog. The users ID is TableId(1).
+2. The demo supplies `[Int(7), String("Ada".into()), Bool(true)]`. [Value](../src/row.rs) is a Rust enum. Unlike a struct with three independent fields, each Value selects exactly one variant. The match in Schema::encode considers the pair of declared type and actual variant. An integer supplied for text returns an error.
+3. The row codec writes the following 20 bytes. Read from left to right.
+
+```text
+01 03 00                     version 1, three columns
+01 07 00 00 00 00 00 00 00  integer tag and little-endian 7
+02 03 00 41 64 61            text tag, byte length 3, Ada
+03 01                        boolean tag and true
+```
+
+   In the second user the missing name is one byte, hex 82. It is the text tag 02 with its top bit set. Empty text would be 02 00 00. A missing name is distinct from a missing row.
+4. [Database::insert](../src/database.rs) calls [HeapTable::insert](../src/heap.rs). There are no user pages yet. The heap requests a page with two initial records through [BufferPoolManager::allocate_records](../src/buffer.rs). [DiskManager::allocate_records](../src/disk.rs) builds a [SlottedPage](../src/page.rs), inserts the 16-byte heap header in slot 0, then a 12-byte owner and generation prefix plus the 20-byte row in slot 1. It writes the checksummed block and updates the count.
+5. The first row's ID refers to table 1, page 3, slot 1, generation 1. Its record starts at 4096 − 16 − 32 = 4048 inside page 3. The encoded values start at file offset 3 × 4096 + 4048 + 12 = 16348. After the demo completes, use `Format-Hex -Path <printed-file> -Offset 16348 -Count 20` in PowerShell with the actual quoted path.
+6. Closing flushes changes and requests sync. Database::open calls load to reconstruct schemas and page ownership. Database::get looks up the heap, fetches page 3, checks the owner, slot and generation, and calls Schema::decode. You receive owned Rust values that remain usable after the guard drops.
+
+### Why a generation matters
+
+Delete Ada and her slot becomes free. A later insert can reuse page 3, slot 1. The page gives the new row a higher generation. The old ID now yields Ok(None) even after reopening. Updating Ada while she is live keeps the original ID. A larger replacement must fit on that same page.
+
+### Iterators and errors
+
+Calling db.scan(table)? checks the table first. The iterator can still encounter a read error later. The demo uses try_fold to add one for each successful item and return the first error. A plain count would also count an error item. The iterator owns decoded rows from just one page at a time and releases the page pin before giving you a row. A for loop can also use `let (id, row) = item?;` to propagate an error.
+
+### Exercises
+
+1. Change Ada's name to an empty string, then to NULL. Predict the payload sizes before inspecting the bytes. Hint — the encoded record starts at a different offset when its length changes.
+2. Insert and delete a user, then reuse its slot. Save both IDs, reopen, and compare get results. Hint — inspect the generation as well as the slot.
+3. Fill a page and try growing a row beyond available space. Verify its old value after Full. Hint — [the relational tests](../tests/relational.rs) include an example.
+4. Rewrite the demo's count with a for loop that stops on the first error. Hint — propagate both the result of scan and each yielded result.
+
+### Interview questions
+
+- Why can the same physical slot legitimately hold two different rows at different times?
+- What are the startup and memory costs of reconstructing a page directory?
+- What prevents two interleaved scans from exhausting a one-frame cache?
+- Why would updating a future indexed column require work even when RowId stays stable?

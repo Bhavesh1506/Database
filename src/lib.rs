@@ -1,5 +1,16 @@
 #![forbid(unsafe_code)]
-//! StrataDB version 1 disk storage and bounded buffer pool.
+//! StrataDB relational storage, bounded buffer pool and disk pages.
+mod catalog;
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+mod database;
+mod heap;
+mod row;
+pub use catalog::{Table, TableId};
+pub use database::Database;
+pub use heap::RowId;
+pub use row::{Column, ColumnId, DataType, Row, Schema, Value};
 mod buffer;
 pub use buffer::{BufferPoolManager, CacheStats, PageGuard};
 mod disk;
@@ -28,6 +39,15 @@ pub enum Error {
     InvalidCapacity,
     AllPinned,
     PageBorrowed,
+    WrongFormat,
+    InvalidSchema(&'static str),
+    SchemaMismatch(&'static str),
+    InvalidUtf8,
+    RowTooLarge,
+    DuplicateTable,
+    UnknownTable,
+    InvalidRowId,
+    GenerationLimit,
 }
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
@@ -37,6 +57,15 @@ impl From<std::io::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::WrongFormat => f.write_str("wrong file kind for this storage API"),
+            Self::InvalidSchema(s) => write!(f, "invalid schema: {s}"),
+            Self::SchemaMismatch(s) => write!(f, "row does not match schema: {s}"),
+            Self::InvalidUtf8 => f.write_str("invalid UTF-8"),
+            Self::RowTooLarge => f.write_str("row exceeds one heap page"),
+            Self::DuplicateTable => f.write_str("table name already exists"),
+            Self::UnknownTable => f.write_str("unknown table"),
+            Self::InvalidRowId => f.write_str("invalid row reference or wrong table"),
+            Self::GenerationLimit => f.write_str("heap page generation exhausted"),
             Self::Io(e) => write!(f, "storage I/O: {e}"),
             Self::Corrupt(reason) => write!(f, "invalid database: {reason}"),
             Self::UnsupportedVersion(v) => write!(f, "unsupported database version {v}"),

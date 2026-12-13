@@ -40,21 +40,39 @@ pub(crate) fn verify(b: &Block, version_offset: usize) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn metadata(count: u32) -> Block {
+#[derive(Clone, Copy)]
+pub(crate) enum FileKind {
+    Raw,
+    Relational,
+}
+impl FileKind {
+    fn magic(self) -> &'static [u8; 8] {
+        match self {
+            Self::Raw => b"STRATADB",
+            Self::Relational => b"STRATARE",
+        }
+    }
+}
+
+pub(crate) fn metadata(count: u32, kind: FileKind) -> Block {
     let mut b = [0; PAGE_SIZE];
-    b[..8].copy_from_slice(b"STRATADB");
+    b[..8].copy_from_slice(kind.magic());
     put_short(&mut b, 8, VERSION);
     put_short(&mut b, 10, PAGE_SIZE as u16);
     put_word(&mut b, 12, count);
     seal(&mut b);
     b
 }
-pub(crate) fn parse_metadata(b: &Block) -> Result<u32> {
+pub(crate) fn parse_metadata(b: &Block, kind: FileKind) -> Result<u32> {
     verify(b, 8)?;
-    if &b[..8] != b"STRATADB"
-        || short(b, 10) as usize != PAGE_SIZE
-        || b[HEADER..].iter().any(|&v| v != 0)
-    {
+    if &b[..8] != kind.magic() {
+        return Err(if &b[..8] == b"STRATADB" || &b[..8] == b"STRATARE" {
+            Error::WrongFormat
+        } else {
+            Error::Corrupt("file magic")
+        });
+    }
+    if short(b, 10) as usize != PAGE_SIZE || b[HEADER..].iter().any(|&v| v != 0) {
         return Err(Error::Corrupt("file header"));
     }
     Ok(word(b, 12))
@@ -67,16 +85,19 @@ mod tests {
     #[test]
     fn valid_checksum_cannot_hide_bad_metadata() {
         for (offset, value) in [(0, 0), (10, 512), (20, 1)] {
-            let mut b = metadata(1);
+            let mut b = metadata(1, FileKind::Raw);
             put_short(&mut b, offset, value);
             seal(&mut b);
-            assert!(matches!(parse_metadata(&b), Err(Error::Corrupt(_))));
+            assert!(matches!(
+                parse_metadata(&b, FileKind::Raw),
+                Err(Error::Corrupt(_))
+            ));
         }
-        let mut b = metadata(1);
+        let mut b = metadata(1, FileKind::Raw);
         put_short(&mut b, 8, 2);
         seal(&mut b);
         assert!(matches!(
-            parse_metadata(&b),
+            parse_metadata(&b, FileKind::Raw),
             Err(Error::UnsupportedVersion(2))
         ));
     }

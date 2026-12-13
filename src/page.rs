@@ -60,6 +60,57 @@ impl SlottedPage {
     fn count(&self) -> usize {
         short(&self.bytes, COUNT) as usize
     }
+    pub(crate) fn slots(&self) -> u16 {
+        short(&self.bytes, COUNT)
+    }
+    pub(crate) fn insert_capacity(&self) -> usize {
+        let mut free = PAGE_SIZE - HEADER - SLOT * self.count();
+        let mut reuse = false;
+        for i in 0..self.count() {
+            let (start, len) = self.entry(i);
+            reuse |= start == 0;
+            free -= len;
+        }
+        if reuse {
+            free
+        } else {
+            free.saturating_sub(SLOT)
+        }
+    }
+
+    /// Keep every slot number. Publish the packed image only once it fits.
+    pub(crate) fn replace(&mut self, id: RecordId, data: &[u8]) -> Result<()> {
+        let old = self.get(id)?.ok_or(Error::InvalidRowId)?;
+        if old.len() == data.len() {
+            let (start, len) = self.entry(id.slot as usize);
+            self.bytes[start..start + len].copy_from_slice(data);
+            return Ok(());
+        }
+        let mut packed = Self::empty(self.id());
+        put_short(&mut packed.bytes, COUNT, self.slots());
+        let mut end = PAGE_SIZE;
+        let directory_end = HEADER + SLOT * self.count();
+        for i in 0..self.count() {
+            let (start, len) = self.entry(i);
+            if start == 0 {
+                continue;
+            }
+            let bytes = if i == id.slot as usize {
+                data
+            } else {
+                &self.bytes[start..start + len]
+            };
+            if bytes.len() > end - directory_end {
+                return Err(Error::Full);
+            }
+            end -= bytes.len();
+            packed.bytes[end..end + bytes.len()].copy_from_slice(bytes);
+            packed.set_entry(i, end, bytes.len());
+        }
+        put_short(&mut packed.bytes, FRONT, end as u16);
+        *self = packed;
+        Ok(())
+    }
     fn front(&self) -> usize {
         short(&self.bytes, FRONT) as usize
     }

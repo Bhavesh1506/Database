@@ -79,6 +79,12 @@ impl PageGuard<'_> {
     pub fn flush(&self) -> Result<()> {
         self.pool.flush_page(self.id())
     }
+    pub(crate) fn replace(&self, id: RecordId, data: &[u8]) -> Result<()> {
+        self.edit(|page| {
+            page.replace(id, data)?;
+            Ok(((), true))
+        })
+    }
 }
 
 /// Call sync before closing to observe write and synchronization errors.
@@ -165,11 +171,14 @@ impl State {
 }
 
 impl BufferPoolManager {
+    #[cfg(test)]
+    pub(crate) fn replace_test_disk(&self, disk: DiskManager) {
+        self.state.borrow_mut().disk = disk;
+    }
+
     /// Grow metadata and page storage on demand up to the frame limit.
     pub fn new(disk: DiskManager, capacity: usize) -> Result<Self> {
-        if capacity == 0 || capacity > u32::MAX as usize {
-            return Err(Error::InvalidCapacity);
-        }
+        Self::check_capacity(capacity)?;
         Ok(Self {
             state: RefCell::new(State {
                 disk,
@@ -183,6 +192,12 @@ impl BufferPoolManager {
     }
     pub fn capacity(&self) -> usize {
         self.state.borrow().capacity
+    }
+    pub(crate) fn check_capacity(capacity: usize) -> Result<()> {
+        if capacity == 0 || capacity > u32::MAX as usize {
+            return Err(Error::InvalidCapacity);
+        }
+        Ok(())
     }
     pub fn resident_count(&self) -> usize {
         self.state.borrow().frames.len()
@@ -223,12 +238,15 @@ impl BufferPoolManager {
 
     /// Check room and finish required write-back before extending the file.
     pub fn allocate(&self) -> Result<PageGuard<'_>> {
+        self.allocate_records(&[])
+    }
+    pub(crate) fn allocate_records(&self, records: &[&[u8]]) -> Result<PageGuard<'_>> {
         let mut s = self.state.borrow_mut();
         let f = s.target()?;
         if f.0 < s.frames.len() {
             s.write_back(f)?;
         }
-        let page = s.disk.allocate()?;
+        let page = s.disk.allocate_records(records)?;
         s.stats.allocations = s.stats.allocations.saturating_add(1);
         s.install(f, page);
         Ok(PageGuard {

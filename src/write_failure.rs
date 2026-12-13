@@ -1,6 +1,5 @@
 use super::*;
-#[path = "../tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 #[test]
 fn failed_extension_preserves_clean_mapping() {
