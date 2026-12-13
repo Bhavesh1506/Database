@@ -1,11 +1,17 @@
 //! SQL frontend. Byte offsets are zero based.
 mod ast;
+mod eval;
+mod execute;
+mod physical;
+mod session;
+pub use session::{Output, Session};
 mod binder;
 mod lexer;
 mod logical;
 mod parser;
 pub use ast::*;
 pub use binder::bind;
+pub use lexer::complete;
 pub use lexer::statements;
 pub use logical::*;
 pub use parser::parse;

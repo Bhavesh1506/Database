@@ -1,6 +1,19 @@
 # StrataDB
 
-An educational embedded database in Rust 2024. Phases 0 through 4 cover disk pages, a bounded buffer pool, typed heap tables, a persistent catalog and single-column B+ tree indexes. The engine uses only the standard library.
+An educational embedded database in Rust 2024. Phases 0 through 6 cover disk pages, a bounded buffer pool, typed heap tables, a persistent catalog, single-column B+ trees and a SQL query engine. The engine uses only the standard library.
+
+## Try SQL
+
+Choose a fresh database path for the script. Reopen it interactively with the second command.
+
+```sh
+cargo run --bin stratadb -- school.strata examples/school.sql
+cargo run --bin stratadb -- school.strata
+```
+
+Try `EXPLAIN SELECT name FROM students WHERE score >= 90;` and `.help`. See the [SQL reference and verification](docs/sql.md), [query walkthrough](docs/learning.md) and [release measurements](docs/benchmarks/phase6.md). Statements can partially apply on error.
+
+## Storage demos
 
 From this directory with stable Rust, rustfmt and Clippy installed, run
 

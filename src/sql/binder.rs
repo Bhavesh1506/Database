@@ -23,6 +23,7 @@ impl<'a> Scope<'a> {
     fn add(&mut self, db: &'a Database, s: Source) -> SqlResult<TableId> {
         let t = table(db, &s.name)?;
         let alias = s.alias.unwrap_or(s.name);
+        crate::row::valid_name(&alias).map_err(|e| Bind(e.to_string()))?;
         if self.columns.iter().any(|(a, _)| a == &alias) {
             return Err(Bind(format!("duplicate source {alias}")));
         }
@@ -158,6 +159,9 @@ fn grouped(e: &Scalar, keys: &[Scalar]) -> bool {
         }
 }
 fn select(db: &Database, q: Select) -> SqlResult<Query> {
+    if q.order.len() > 32 || q.group.len() > 32 {
+        return Err(Bind("at most 32 ORDER BY or GROUP BY expressions".into()));
+    }
     let mut scope = Scope::default();
     let source = q.from.map(|s| scope.add(db, s)).transpose()?;
     let mut joins = Vec::new();

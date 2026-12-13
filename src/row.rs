@@ -13,7 +13,7 @@ pub enum DataType {
     Boolean = 3,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Value {
     Int(i64),
     String(String),

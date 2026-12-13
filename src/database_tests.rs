@@ -7,6 +7,36 @@ fn schema() -> Schema {
 }
 
 #[test]
+fn sql_propagates_storage_failure_and_blocks_stale_index_reads() {
+    use crate::sql::SqlError;
+    let t = common::Temp::new();
+    let mut db = Database::create(&t.0, 1).unwrap();
+    for sql in [
+        "create table a(v integer)",
+        "insert into a values (1)",
+        "create index ix on a(v)",
+    ] {
+        db.execute_sql(sql).unwrap();
+    }
+    db.sync().unwrap();
+    let mut disk = DiskManager::open_kind(&t.0, FileKind::Relational).unwrap();
+    disk.use_read_only_handle(&t.0).unwrap();
+    db.pool.replace_test_disk(disk);
+    assert!(matches!(
+        db.execute_sql("update a set v=2 where v=1"),
+        Err(SqlError::Storage(Error::Io(_)))
+    ));
+    assert!(matches!(
+        db.execute_sql("select * from a where v=1"),
+        Err(SqlError::Storage(Error::IndexUnavailable))
+    ));
+    db.pool
+        .replace_test_disk(DiskManager::open_kind(&t.0, FileKind::Relational).unwrap());
+    db.close().unwrap();
+    assert!(Database::open(&t.0, 1).is_err());
+}
+
+#[test]
 fn failed_index_maintenance_blocks_queries_and_reopen_detects_partial_update() {
     let t = common::Temp::new();
     let mut db = Database::create(&t.0, 1).unwrap();

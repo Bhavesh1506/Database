@@ -174,3 +174,33 @@ fn batches(db: &Database, index: IndexId) -> Result<()> {
 - How can starting at an equal minimum lose duplicates?
 - What can structural validation prove if every leaf still points at the wrong row generation?
 - Why might a large ordered index range be slower than a heap scan on a randomly arranged table?
+
+## Phases 5 and 6 • From a question to two names
+
+Run the [school script and open its shell](sql.md). Try both lines below.
+
+```sql
+EXPLAIN SELECT name FROM students WHERE score >= 90 AND active ORDER BY name;
+SELECT name FROM students WHERE score >= 90 AND active ORDER BY name;
+```
+
+1. [Lexical analysis](../src/sql/lexer.rs) turns characters into words, symbols and numbers. The sequence starts with select, name, from, students, where, score, a single >= token and 90. Byte positions let a diagnostic point into UTF-8 input.
+2. [Recursive descent](../src/sql/parser.rs) follows SELECT clauses. The Pratt loop uses precedence to build the abstract syntax tree AND(Ge(score, 90), active). Rust's Box stores each recursive child indirectly so Expr has a finite size.
+3. [Binding](../src/sql/binder.rs) changes Expr&lt;Name&gt; into Expr&lt;usize&gt;. In a fresh example students is TableId(2). Name, score and active occupy slots 1, 3 and 4. The comparison produces a boolean that AND can combine with active. The generic argument makes the difference between a name and a resolved position visible to the compiler.
+4. The [logical plan](../src/sql/logical.rs) describes relational algebra. Scan supplies rows, selection filters them, projection keeps name and sorting orders the output. The [physical plan](../src/sql/physical.rs) chooses how to retrieve candidates. In this run it printed `IndexRange(IndexId(7), Included(Int(90)), Unbounded) -> ResidualFilter -> Project -> Sort`.
+5. The [storage engine](../src/database/indexes.rs) supplies an ordered [cursor](../src/index/scan.rs). It searches the by_score tree from root page 8 on the fresh example, using buffered pages. The buffer pool can satisfy a request from a resident frame or load it from disk. Each matching key leads to a generation-checked heap row. A range scan can return several rows with the same score.
+6. The [query engine](../src/sql/execute.rs) pulls owned rows. Iterator next returns None at the end, Some(Err(...)) on failure or Some(Ok(row)) for data. The residual test keeps only TRUE. At the script's first EXPLAIN the scores 94 and 97 qualify. After the script the inactive row has been deleted. Both times the name sort yields Ada then Lin. Try moving the SELECT just after UPDATE to see why a score of 90 alone is insufficient.
+
+The script also joins students to departments. A nested loop compares each outer student to every buffered department. Two matching department rows would yield two output rows for that student. Grouping then collects matches by department name. The Languages group has two students but only one known score. COUNT(*) gives 2, COUNT(score) gives 1 and AVG(score) gives 90/1. A missing score compared with 90 gives UNKNOWN. IS NULL explicitly finds it.
+
+### Exercises
+
+1. Compare EXPLAIN before and after dropping by_score on a disposable copy. Check that the ordered names stay the same.
+2. Change the predicate to score >= 90 OR score IS NULL. Predict the access path and names before running it.
+3. Add a test in [sql.rs](../tests/sql.rs) for swapping two integer columns in one UPDATE. Verify that both assignments read the old values.
+
+### Interview questions
+
+- Why can pushing one branch of OR into an index lose answers?
+- Why does a full sort delay the first result even with LIMIT 1?
+- Which borrow ends between collecting update targets and changing the heap? What could go wrong if a key changed under a live cursor?

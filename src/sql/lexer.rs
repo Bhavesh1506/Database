@@ -91,6 +91,18 @@ pub fn tokens(input: &str) -> SqlResult<Vec<Token>> {
     Ok(out)
 }
 
+/// Interactive input is complete only at a real terminator or a blank/comment line.
+pub fn complete(input: &str) -> SqlResult<bool> {
+    match tokens(input) {
+        Err(super::SqlError::Syntax { message, .. }) if message.starts_with("unfinished") => {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+        Ok(ts) => Ok(ts.len() == 1
+            || (ts[ts.len() - 2].kind == Kind::Symbol && ts[ts.len() - 2].text == ";")),
+    }
+}
+
 /// Split a script using the same quote and comment rules as parsing.
 pub fn statements(input: &str) -> SqlResult<Vec<&str>> {
     let mut parts = Vec::new();

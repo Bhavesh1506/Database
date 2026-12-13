@@ -1,4 +1,4 @@
-# Architecture at Phase 4
+# Architecture at Phase 6
 
 One library crate serves the direct disk, buffered and relational demos. The public API is re-exported by [lib.rs](../src/lib.rs). Private modules separate responsibilities.
 
@@ -72,8 +72,19 @@ An unpublished build uses a reserved descriptor. If validation detects duplicate
 
 After a maintenance error following a heap change, or an incomplete rebuild or retirement, the current handle blocks further mutations and indexed queries with IndexUnavailable. The heap remains inspectable. A failed explicit sync can still leave unwritten pages. Stop writing and inspect a copy. Dropping the pool can flush partial work. A new open rejects detectable index/heap mismatches, unreachable pages and malformed trees. Rebuild works on an open, valid database and is not an offline repair facility. There is no rollback, crash consistency guarantee or WAL.
 
+## SQL query pipeline
+
+The [shell](../src/bin/stratadb.rs) owns one Database. [Session](../src/sql/session.rs) borrows it exclusively for SQL calls. Each statement sees the current catalog. The engine adds no persisted SQL state or file format changes.
+
+1. [Lexer](../src/sql/lexer.rs) and [parser](../src/sql/parser.rs) convert a complete input into an [AST](../src/sql/ast.rs) without accessing storage.
+2. [Binding](../src/sql/binder.rs) resolves sources, checks expressions and builds [logical operators](../src/sql/logical.rs) over persistent table IDs and positional columns.
+3. [Physical planning](../src/sql/physical.rs) selects a source and pushes eligible bounds into the existing B+ tree cursor. The complete predicate remains authoritative.
+4. [Execution](../src/sql/execute.rs) streams fallible rows through joins, filters and [expressions](../src/sql/eval.rs). Unordered LIMIT can stop early. Join right inputs, groups, sort keys, results and mutation targets use memory. All mutations pass through Database for generation and index checks.
+
+See the [frontend decision](adr/0005-sql-frontend.md), [execution decision](adr/0006-query-execution.md) and [SQL contract](sql.md).
+
 ## Planned boundaries
 
-Future SQL parsing and binding would feed execution. Execution could choose a heap scan or an index. Transactions and recovery require new visibility and write-ordering rules. None of these later layers is implemented.
+Transactions and recovery require new visibility and write-ordering rules. They remain unimplemented.
 
 See [ADR 0001](adr/0001-pages.md) for the unchanged disk format decision. Keep future compatibility decisions in new ADRs.
