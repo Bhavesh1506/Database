@@ -3,7 +3,7 @@ use crate::{
     Column, DataType, Error, PAGE_SIZE, Result, Schema,
     row::{MAX_COLUMNS, Reader, valid_name},
 };
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TableId(pub u32);
 
 #[derive(Debug)]

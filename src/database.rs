@@ -1,3 +1,4 @@
+use crate::index::Tree;
 use crate::{
     BufferPoolManager, CacheStats, DiskManager, Error, PageId, Result, Row, RowId, Schema, Table,
     TableId, Value,
@@ -5,6 +6,7 @@ use crate::{
     heap::{self, HeapTable},
 };
 use std::path::Path;
+mod indexes;
 
 #[cfg(test)]
 #[path = "database_tests.rs"]
@@ -14,6 +16,9 @@ mod tests;
 pub struct Database {
     pool: BufferPoolManager,
     heaps: Vec<HeapTable>,
+    indexes: Vec<Tree>,
+    free: Vec<PageId>,
+    poisoned: bool,
 }
 
 impl Database {
@@ -29,11 +34,15 @@ impl Database {
     fn load(disk: DiskManager, frames: usize) -> Result<Self> {
         let pool = BufferPoolManager::new(disk, frames)?;
         let mut heaps: Vec<HeapTable> = Vec::new();
+        let mut catalog = indexes::Bootstrap::default();
         // Only earlier descriptor pages can own a heap page. No links to follow.
         for n in 1..=pool.page_count() {
             let guard = pool.fetch(PageId(n))?;
             let page = guard.read();
             let meta = heap::metadata(&page)?;
+            if catalog.accept(&page, meta)? {
+                continue;
+            }
             if meta.starts_with(b"TAB1") {
                 let table = Table::decode(meta)?;
                 if page.slots() != 1
@@ -51,10 +60,19 @@ impl Database {
                 heaps[i].attach(&page)?;
             }
         }
-        Ok(Self { pool, heaps })
+        let mut db = Self {
+            pool,
+            heaps,
+            indexes: Vec::new(),
+            free: Vec::new(),
+            poisoned: false,
+        };
+        catalog.load(&mut db)?;
+        Ok(db)
     }
 
     pub fn create_table(&mut self, name: &str, schema: Schema) -> Result<TableId> {
+        self.ready()?;
         crate::row::valid_name(name)?;
         if self.table_named(name).is_some() {
             return Err(Error::DuplicateTable);
@@ -76,7 +94,7 @@ impl Database {
         Ok(id)
     }
 
-    fn index(&self, id: TableId) -> Result<usize> {
+    fn heap_index(&self, id: TableId) -> Result<usize> {
         self.heaps
             .binary_search_by_key(&id.0, |h| h.table.id.0)
             .map_err(|_| Error::UnknownTable)
@@ -88,26 +106,44 @@ impl Database {
         self.tables().find(|t| t.name == name)
     }
     pub fn table(&self, id: TableId) -> Result<&Table> {
-        Ok(&self.heaps[self.index(id)?].table)
+        Ok(&self.heaps[self.heap_index(id)?].table)
     }
     pub fn insert(&mut self, table: TableId, row: &[Value]) -> Result<RowId> {
-        let i = self.index(table)?;
-        self.heaps[i].insert(&self.pool, row)
+        let i = self.heap_index(table)?;
+        self.ready()?;
+        let changes = self.prepare(table, None, Some(row))?;
+        let id = self.heaps[i].insert(&self.pool, row)?;
+        self.maintain(id, changes)?;
+        Ok(id)
     }
     pub fn get(&self, table: TableId, id: RowId) -> Result<Option<Row>> {
-        self.heaps[self.index(table)?].get(&self.pool, id)
+        self.heaps[self.heap_index(table)?].get(&self.pool, id)
     }
     /// Keeps the original ID. Full means growth would require relocation.
     pub fn update(&mut self, table: TableId, id: RowId, row: &[Value]) -> Result<bool> {
-        let i = self.index(table)?;
-        self.heaps[i].change(&self.pool, id, Some(row))
+        self.modify(table, id, Some(row))
     }
     pub fn delete(&mut self, table: TableId, id: RowId) -> Result<bool> {
-        let i = self.index(table)?;
-        self.heaps[i].change(&self.pool, id, None)
+        self.modify(table, id, None)
+    }
+    fn modify(&mut self, table: TableId, id: RowId, row: Option<&[Value]>) -> Result<bool> {
+        self.ready()?;
+        let i = self.heap_index(table)?;
+        if !self.indexes.iter().any(|t| t.info.table == table) {
+            return self.heaps[i].change(&self.pool, id, row);
+        }
+        let Some(old) = self.get(table, id)? else {
+            return Ok(false);
+        };
+        let changes = self.prepare(table, Some(&old), row)?;
+        if !self.heaps[i].change(&self.pool, id, row)? {
+            return Ok(false);
+        }
+        self.maintain(id, changes)?;
+        Ok(true)
     }
     pub fn scan(&self, table: TableId) -> Result<impl Iterator<Item = Result<(RowId, Row)>> + '_> {
-        Ok(self.heaps[self.index(table)?].scan(&self.pool))
+        Ok(self.heaps[self.heap_index(table)?].scan(&self.pool))
     }
     pub fn page_count(&self) -> u32 {
         self.pool.page_count()

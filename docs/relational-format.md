@@ -1,12 +1,14 @@
 # Relational format v1
 
-All offsets are zero-based in bytes. Integers are little-endian, unsigned except for signed row integers. Strings are exact UTF-8 bytes. A record must end immediately after the last specified field.
+All offsets are zero-based in bytes. Integers are little-endian, unsigned except for signed row integers. Sortable index keys have a separate [versioned encoding](index-format.md). Strings are exact UTF-8 bytes. A record must end immediately after the last specified field.
 
 ## File and bootstrap
 
 Block 0 follows [the raw layout](format.md) with magic `STRATARE` at bytes 0–7, version 1 at 8, page size 4096 at 10, data page count N at 12, the same checksum at 16 and zeros from 20 onward. Database opens this file kind. DiskManager's public raw API still requires `STRATADB` version 1. Both reject the other kind. No implicit upgrade or conversion exists.
 
-Data blocks retain the complete SLOT v1 header, checksum, directory and compaction rules. Bootstrap examines exactly pages 1 through N in ascending order through the buffer pool. Each must have a live slot 0. Its first four bytes identify either a version 1 table descriptor or a version 1 heap page. The empty database has N = 0. There are no links, separate root pointers or unused page types.
+Data blocks retain the complete SLOT v1 header, checksum, directory and compaction rules. Bootstrap examines exactly pages 1 through N in ascending order through the buffer pool. Each must have a live slot 0. Its first four bytes identify a table descriptor, heap page, or [index record](index-format.md). The empty database has N = 0.
+
+Phase 4 adds IDX1 descriptors, IXB1 branches, IXL1 leaves, IXF1 reusable nodes and IXD1 reserved descriptor IDs. Existing Phase 3 files open directly. Adding an index, even a failed build leaving a reservation, can introduce records that Phase 3 rejects. Dropping all indexes does not remove the extension records. Keep a pre-index copy for use with older readers. Raw files, heap records, table descriptors and row codec bytes remain unchanged.
 
 ## Table descriptor
 

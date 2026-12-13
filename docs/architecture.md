@@ -1,9 +1,11 @@
-# Architecture at Phase 3
+# Architecture at Phase 4
 
 One library crate serves the direct disk, buffered and relational demos. The public API is re-exported by [lib.rs](../src/lib.rs). Private modules separate responsibilities.
 
 | Module | Owns |
 |---|---|
+| [database/indexes](../src/database/indexes.rs) | Catalog reconstruction, uniqueness checks, maintenance, row resolution and index lifecycle |
+| [index](../src/index/mod.rs) | Versioned keys, branch and leaf records, [edits](../src/index/edit.rs), [cursor](../src/index/scan.rs) and [validation](../src/index/check.rs) |
 | [database](../src/database.rs) | Database API, bootstrap, table lookup, manager lifetime |
 | [catalog](../src/catalog.rs) | Table descriptors and persistent column definitions |
 | [row](../src/row.rs) | Typed values, immutable validated schemas, bounded row codec |
@@ -45,8 +47,33 @@ Direct Phase 1 access remains available. The caller creates or opens a DiskManag
 
 Allocation appends a complete empty page before updating the header count. The two writes are separate. A failed write can leave partial data or mismatched metadata. Stop using the file after a write error and inspect it before reuse. Opening rejects length mismatches. sync_all requests OS synchronization of file data and metadata. No guarantee covers a process crash, OS crash or power loss.
 
+## Persistent indexes
+
+The database coordinates the independent heap and tree modules. Both borrow the same buffer pool. Tree nodes store logical key bytes and generation-protected physical references. Index results always fetch the live row through the heap and recheck its value. The index never owns a second copy of the full row. See [ADR 0004](adr/0004-bplus-tree.md) and [the index format](index-format.md).
+
+| Database method | Contract |
+|---|---|
+| create_index(table, name, column_name, unique) | Returns IndexId. Builds from a heap scan, including an empty table. Names are database-wide. |
+| list_indexes(), index(id), index_named(name) | Inspect table, column, uniqueness, root and key version. |
+| index_lookup(id, &value) | Iterator of fallible (RowId, Row) pairs for all equal keys. |
+| index_range_scan(id, lower, upper) | Ascending iterator over Bound<&Value> bounds. Unbounded at both ends visits the whole tree. |
+| validate_index(id) | Checks structure and returns height, node counts, entry payload occupancy and event counters. Counters start at zero on reopen or a fresh build. |
+| verify_index(id) | Adds heap count and per-entry generation and value checks. Called at open. |
+| describe_index(id, writer) | Streams a validated text tree with separators and leaf links. |
+| rebuild_index(id), drop_index(id) | Rebuild a healthy index under the same ID or retire its descriptor and recycle its pages. |
+
+Keys support integers, exact UTF-8 byte order up to 384 text bytes, booleans and NULL first. Multiple NULLs are allowed in unique indexes. Duplicates use RowId order. Inserts and edits preflight affected keys and check uniqueness. They change the heap first, then delete old and insert new pairs only where the key changed. A rejected heap update leaves every tree untouched. A successful delete removes every associated entry. Changes to unindexed columns never rewrite nodes.
+
+Each tree needs memory for its page ownership set. Traversal uses bounded decoded scratch nodes. A scan holds at most one decoded leaf between requests. A single pool frame suffices, even during splits. Reopening validates all index pages, rescans each indexed heap for cardinality and resolves each entry. Large, poorly clustered indexes can make this expensive.
+
+### Failure boundary
+
+An unpublished build uses a reserved descriptor. If validation detects duplicate keys or excessive key length, the implementation retires temporary nodes. A reservation can remain. Rebuild publishes a replacement root before reclaiming the old pages. None of these writes are grouped into an atomic commit. In particular, replacing a root, freeing a node, updating multiple indexes and changing a heap plus an index can stop partway through.
+
+After a maintenance error following a heap change, or an incomplete rebuild or retirement, the current handle blocks further mutations and indexed queries with IndexUnavailable. The heap remains inspectable. A failed explicit sync can still leave unwritten pages. Stop writing and inspect a copy. Dropping the pool can flush partial work. A new open rejects detectable index/heap mismatches, unreachable pages and malformed trees. Rebuild works on an open, valid database and is not an offline repair facility. There is no rollback, crash consistency guarantee or WAL.
+
 ## Planned boundaries
 
-Future SQL parsing and binding would feed execution. Execution could use the existing catalog and heap alongside a future index. Transactions and recovery require new visibility and write-ordering rules. None of these later layers is implemented.
+Future SQL parsing and binding would feed execution. Execution could choose a heap scan or an index. Transactions and recovery require new visibility and write-ordering rules. None of these later layers is implemented.
 
 See [ADR 0001](adr/0001-pages.md) for the unchanged disk format decision. Keep future compatibility decisions in new ADRs.

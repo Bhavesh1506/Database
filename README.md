@@ -1,6 +1,6 @@
 # StrataDB
 
-An educational embedded database in Rust 2024. Phases 0 through 3 cover the engineering harness, disk pages, a bounded buffer pool, typed heap tables and a persistent catalog. The engine uses only the standard library.
+An educational embedded database in Rust 2024. Phases 0 through 4 cover disk pages, a bounded buffer pool, typed heap tables, a persistent catalog and single-column B+ tree indexes. The engine uses only the standard library.
 
 From this directory with stable Rust, rustfmt and Clippy installed, run
 
@@ -9,10 +9,13 @@ cargo build
 cargo run --bin demo
 cargo run --bin buffer_demo
 cargo run --bin relational_demo
+cargo run --bin index_demo -- --tree
 cargo test --all-targets
 ```
 
 All demos leave a new file in the temporary directory and print its path. To choose a path for the disk demo, run `cargo run --bin demo -- example.strata`. An existing file is refused. Use a fresh path each time.
+
+The [index demo](src/bin/index_demo.rs) builds a tree over 2,000 rows, queries duplicates and ranges, changes records and checks its results against the heap after reopening with one frame. Omit `--tree` for shorter output. See the [index API](docs/architecture.md), [page format](docs/index-format.md), [trade-offs](docs/adr/0004-bplus-tree.md), [measurements](docs/benchmarks/phase4.md) and [raw CSV](docs/benchmarks/phase4.csv). Reproduce with `cargo run --release --example index_bench`. Run the additional sequential million-row case with `cargo run --release --example index_bench -- --million`. Each takes several minutes.
 
 The [relational demo](src/bin/relational_demo.rs) creates two tables and reopens them with one buffer frame. Use Database for relational files and DiskManager for raw files. The APIs check distinct signatures. See the [table API and failure semantics](docs/architecture.md), [relational layout](docs/relational-format.md), [storage decisions](docs/adr/0003-heaps.md) and [heap measurements](docs/benchmarks/phase3.md). Run `cargo run --release --example heap_bench` to reproduce the workload.
 

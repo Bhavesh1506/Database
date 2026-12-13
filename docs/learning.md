@@ -119,3 +119,58 @@ Calling db.scan(table)? checks the table first. The iterator can still encounter
 - What are the startup and memory costs of reconstructing a page directory?
 - What prevents two interleaved scans from exhausting a one-frame cache?
 - Why would updating a future indexed column require work even when RowId stays stable?
+
+## Phase 4 • Finding every row with batch 42
+
+Run `cargo run --bin index_demo -- --tree`. The [demo](../src/bin/index_demo.rs) stores 2000 parts, repeating batch numbers 0 through 499 four times. Each heap page holds rows with many different batch values. Without a separate index, proving you found all the parts in batch 42 takes a complete table scan.
+
+### B-tree or B+ tree?
+
+Both keep their search paths balanced. A conventional B-tree may store the desired record or reference in an internal node. In our B+ tree every searchable reference lives at a leaf. Internal nodes guide the search. Their separators are copies of subtree minima. The leaves link to their right neighbors so an ascending query can continue without restarting at the root.
+
+Fanout is the number of children of a branch. For integer keys each branch entry takes 29 bytes. A node has 4058 entry bytes and can hold up to 139 children. Integer leaves can hold 162 pairs. Even half-full nodes can reach many thousands of rows in three levels. For average fanout F and N entries, root-to-leaf page visits grow roughly as log base F of N. Node decoding itself touches a bounded page, then partition_point or binary_search_by searches the ordered entries. A range also pays for the leaves it visits and the matching heap rows it resolves.
+
+### Follow the actual demo
+
+1. [Database::create_index](../src/database/indexes.rs) reserves a descriptor and scans the populated heap. It inserts one pair for each record. There are four equal logical keys for batch 42, distinguished by RowId. A unique index on batch would reject this build.
+2. [Tree::key](../src/index/mod.rs) turns 42 into tag 01 and the bytes `80 00 00 00 00 00 00 2A`. Flipping the sign bit puts negative integers before nonnegative ones. Most-significant byte first makes byte comparisons agree with numeric order. Text uses raw UTF-8. The value NULL sorts first. An unbounded endpoint means something different from the key NULL.
+3. In the demo's printed tree after reopen, branch 25 contains minimum keys 41 and 61 pointing to leaves 30 and 37. For 42, [Tree::cursor](../src/index/scan.rs) descends through 41 and uses binary search in leaf 30 to skip smaller keys. When the requested key equals a separator, an earlier leaf may also hold that key. Starting just before equal minima handles this case.
+4. index_lookup sets both ends to Included(42). The cursor follows leaf links until a larger key appears. Database::resolve checks each RowId against the heap and confirms that the row still encodes the expected key. This prevents a deleted slot reused by a different generation from returning an unrelated record.
+5. The demo changes one key to 999 and deletes another matching row. The first edit removes a pair and inserts its replacement. The deletion removes a pair. After reopening, the index and a heap scan both return two matches. The descriptor stores the root page number, so opening does not have to guess which page is the root.
+
+### Splitting, borrowing and merging
+
+When an insertion exceeds the byte budget, [Tree::change](../src/index/edit.rs) divides the entries near the byte midpoint. A new right leaf inherits the original next pointer and the left leaf points to it. The parent gets both minima. A full parent splits in turn. Splitting the root adds a level and records a new root ID.
+
+Deletion may bring a node below its minimum size. Combine it with a neighbor in memory. When the contents fit on one page, merge them, remove the extra parent entry and mark the spare node reusable. Otherwise redistribute the entries near the midpoint. This is borrowing several entries at once. A root with one child contracts by one level. When keys have variable length, deleting the first key can replace a short separator with a long one, so even a deletion can split an ancestor.
+
+### Rust details
+
+Pair derives Ord. Rust compares its fields in declaration order, first the encoded bytes, then RowId. The tree comparison and the serialized key length are independent. The saved path owns decoded nodes, unlike a stack of borrowed page guards. Dropping each guard before the next fetch allows an entire split with one frame. A cursor borrows the database, owns its bounds and moves entries out of one leaf using IntoIter. Rust prevents mutable updates during the scan.
+
+```rust
+use std::ops::Bound::{Included, Excluded};
+use stratadb::{Database, IndexId, Result, Value::Int};
+
+fn batches(db: &Database, index: IndexId) -> Result<()> {
+    for item in db.index_range_scan(index, Included(&Int(41)), Excluded(&Int(44)))? {
+        let (id, row) = item?;
+        println!("{id:?} {row:?}");
+    }
+    Ok(())
+}
+```
+
+### Exercises
+
+1. Change the upper endpoint to Included(44). Predict the row count before running the demo. Hint — each original batch appears four times.
+2. Insert 163 distinct integer keys into an initially empty index. Print the tree before and after the last insertion. Hint — compare 25 bytes per leaf entry with 4058 available bytes.
+3. Run `cargo test --test index redistribute_then_merge_and_recycle`. Trace the change in leaf count and explain why the first underflow needs redistribution.
+4. Change only a label and check the write counter after sync. Hint — the key remains unchanged, but the heap page still changes.
+
+### Interview questions
+
+- Why does a high-fanout tree reduce page visits even though each node requires more work to decode?
+- How can starting at an equal minimum lose duplicates?
+- What can structural validation prove if every leaf still points at the wrong row generation?
+- Why might a large ordered index range be slower than a heap scan on a randomly arranged table?

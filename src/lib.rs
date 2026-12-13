@@ -6,6 +6,8 @@ mod catalog;
 mod common;
 mod database;
 mod heap;
+mod index;
+pub use index::{IndexId, IndexInfo, IndexStats};
 mod row;
 pub use catalog::{Table, TableId};
 pub use database::Database;
@@ -20,9 +22,9 @@ pub use disk::DiskManager;
 pub use page::SlottedPage;
 
 pub const PAGE_SIZE: usize = 4096;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PageId(pub u32);
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RecordId {
     pub page: PageId,
     pub slot: u16,
@@ -48,6 +50,11 @@ pub enum Error {
     UnknownTable,
     InvalidRowId,
     GenerationLimit,
+    KeyTooLarge,
+    UnknownIndex,
+    DuplicateIndex,
+    UniqueViolation,
+    IndexUnavailable,
 }
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
@@ -57,6 +64,13 @@ impl From<std::io::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::KeyTooLarge => f.write_str("indexed text exceeds 384 UTF-8 bytes"),
+            Self::UnknownIndex => f.write_str("unknown index"),
+            Self::DuplicateIndex => f.write_str("duplicate index name"),
+            Self::UniqueViolation => f.write_str("duplicate key in unique index"),
+            Self::IndexUnavailable => {
+                f.write_str("index maintenance failed, close and verify database")
+            }
             Self::WrongFormat => f.write_str("wrong file kind for this storage API"),
             Self::InvalidSchema(s) => write!(f, "invalid schema: {s}"),
             Self::SchemaMismatch(s) => write!(f, "row does not match schema: {s}"),
