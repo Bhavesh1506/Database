@@ -1,12 +1,7 @@
-use std::{
-    collections::HashMap,
-    fs,
-    path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+mod common;
+use common::Temp;
+use std::{collections::HashMap, fs};
 use stratadb::{DiskManager, Error, PAGE_SIZE, PageId};
-
-struct Temp(PathBuf);
 
 #[test]
 fn deleted_slot_survives_reopen_and_insert_reclaims_hole() {
@@ -41,30 +36,6 @@ fn invalid_write_cannot_extend_file() {
     let mut db = DiskManager::create(&b.0).unwrap();
     assert!(matches!(db.write(&p), Err(Error::InvalidPage(PageId(1)))));
     assert_eq!(fs::metadata(&b.0).unwrap().len(), PAGE_SIZE as u64);
-}
-impl Temp {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "strata-{}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path.join("test.strata"))
-    }
-}
-impl Drop for Temp {
-    fn drop(&mut self) {
-        if self.0.exists() {
-            fs::remove_file(&self.0).unwrap();
-        }
-        fs::remove_dir(self.0.parent().unwrap()).unwrap();
-    }
 }
 
 #[test]

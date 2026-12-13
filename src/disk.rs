@@ -17,6 +17,12 @@ fn offset(id: PageId) -> u64 {
 }
 
 impl DiskManager {
+    #[cfg(test)]
+    pub(crate) fn use_read_only_handle(&mut self, path: &Path) -> Result<()> {
+        self.file = File::open(path)?;
+        Ok(())
+    }
+
     /// Exclusively create a new file. Existing paths are never truncated.
     pub fn create(path: impl AsRef<Path>) -> Result<Self> {
         let mut file = File::options()

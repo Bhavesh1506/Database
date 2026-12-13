@@ -34,3 +34,42 @@ Start in [demo.rs](../src/bin/demo.rs). Run `cargo run --bin demo -- lesson.stra
 - Why is a slot number more useful than a byte offset after compaction?
 - What prevents a borrowed slice from becoming stale during mutation?
 - Why can a valid checksum and successful sync still leave a multi-page operation incomplete?
+
+## Phase 2 • Follow a cached page
+
+Run `cargo run --bin buffer_demo`. Begin in [buffer_demo.rs](../src/bin/buffer_demo.rs), then follow [buffer.rs](../src/buffer.rs). The Phase 1 [DiskManager](../src/disk.rs) seeks, copies a 4096-byte block and validates it on each read. Repeatedly asking for the same page repeats that work even when the operating system has the file in memory. A buffer pool keeps a bounded number of already validated pages ready to use.
+
+Think of a page ID as the address of data in the file. A frame ID is a position in memory that can hold different pages over time. A pin promises that this position will keep its current page while you use it. A dirty bit tracks whether the in-memory page needs writing. A page can be clean and pinned, or dirty and unpinned.
+
+### Trace the one-frame demo
+
+1. After allocating pages 1 and 2 on disk, the demo moves disk into BufferPoolManager::new. Rust prevents the original variable from being used to edit that file handle behind the pool's back.
+2. fetch(PageId(1)) misses the page table. State::target finds room for frame 0. DiskManager::read loads and validates the page. State::install records the mapping. State::pin returns a shared reference-counted handle wrapped in PageGuard.
+3. PageGuard::insert calls SlottedPage::insert through the private edit method. It stores the bytes of `buffered` and sets the dirty bit. At this point there has been one read and zero write-backs.
+4. The second fetch of page 1 hits frame 0. Both guards see the same changes. The reference count is three, including the pool's own reference, so there are two pins. Dropping both guards makes frame 0 eligible again.
+5. Fetching page 2 requires eviction. After validating the incoming page, State::write_back uses DiskManager::write to encode and write page 1. Only then can frame 0 hold page 2. This operation writes a page without committing a transaction.
+6. The demo drops page 2's guard. Fetching page 1 evicts clean page 2 without writing it. SlottedPage::get checks the saved record. Final counters are one hit, three misses, two evictions, three reads and one write. sync flushes any remaining dirty pages and requests OS synchronization.
+
+### How LRU chooses
+
+Least recently used (LRU) ranks frames by the most recent successful fetch or allocation. With two frames, fetching A, B, A leaves the order B, A from oldest to newest. Fetch C and B leaves. If B is pinned, A leaves instead. If both are pinned the request returns AllPinned. Releasing a pin does not move the frame to the back.
+
+### Rust ownership, lifetimes and RAII
+
+In `PageGuard<'pool>`, the lifetime says the pool must remain alive while the guard is in use. The guard owns an Rc pointing to the frame. Cloning an Rc adds a shared owner without copying the page. RAII means tying resource release to the lifetime of an owning value. Rust drops the Rc at scope exit, including an early return via `?`. This is how the guard releases its pin without a manual unpin call.
+
+The shared reference `&self` allows two guards on one page. RefCell checks at runtime that a writer has exclusive access to the bytes. A read view returned by read keeps a shared borrow active until it drops. An overlapping insert returns PageBorrowed. Drop the view before editing. Keep the guard alive while using a borrowed record slice, or copy the bytes into a Vec if you need them after unpinning.
+
+### Exercises
+
+1. Change the demo's capacity to two. Predict the counters before and after sync, then print both snapshots. Hint — a dirty page can stay resident.
+2. Keep the second guard alive during the page 2 fetch. Check the returned error. Hint — count pins and eligible frames separately.
+3. Hold a read view from one guard and insert through the other. Handle the error, release the view and retry. Hint — a Ref value implements Drop.
+4. Reproduce the [read experiment](benchmarks/phase2.md) with a 16-frame mode. Predict how the scan and mixed traces differ before running it.
+
+### Interview questions
+
+- Why does a cache hit still save work when the OS already has the file cached?
+- How can a dirty frame be eligible for eviction without losing its changes?
+- Why must a failed write leave the old mapping in place?
+- How would exposing an unrestricted mutable page reference let a caller break the page table?

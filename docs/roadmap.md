@@ -1,12 +1,12 @@
 # Roadmap
 
-Only phases 0 and 1 are implemented. Later phases are proposals for review. Each requires its own scope decision, invariants, automated tests and documentation before advancing.
+Phases 0 through 2 are implemented. Later phases are proposals for review. Each requires its own scope decision, invariants, automated tests and documentation before advancing.
 
 | Phase | Scope | Verification goal |
 |---|---|---|
 | 0 • Implemented | Cargo, Git, safe Rust, CI configuration and learning guide | Local build and quality checks, remote CI pending |
 | 1 • Implemented | Versioned files, disk manager, slotted records and demo | Reopen, capacity, malformed inputs, model comparison |
-| 2 • Proposed | Bounded buffer pool and page guards | Pinning, eviction, dirty flush errors and exhaustion |
+| 2 • Implemented | [Bounded buffer pool and page guards](buffer.md) | Pinning, LRU, dirty flush errors, exhaustion and [read experiments](benchmarks/phase2.md) |
 | 3 • Proposed | Row encoding, heap files and catalog | Reopen schemas, typed rows and scans |
 | 4 • Proposed | Persistent B+ tree indexes | Splits, merges, leaf order, root changes and reference comparison |
 | 5 • Proposed | SQL tokenizer, parser and binder | Full input consumption, type and name errors |
@@ -16,4 +16,4 @@ Only phases 0 and 1 are implemented. Later phases are proposals for review. Each
 | 9 • Proposed | Concurrency and isolation testing | Contention, lock ordering, bounded waits and anomalies |
 | 10 • Proposed | Query planning, profiling and performance evaluation | Equivalent results, repeatable release workloads and documented trade-offs |
 
-Before Phase 2, decide how callers should borrow cached pages and handle all frames pinned. Before write-back caching interacts with transactions, define how uncommitted pages stay out of the main file under redo-only recovery.
+Before Phase 3, review how callers should handle deleted slot reuse and record lifetimes. Before write-back caching interacts with transactions, define how uncommitted pages stay out of the main file under redo-only recovery.

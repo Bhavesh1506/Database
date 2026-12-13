@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
-//! StrataDB version 1 disk storage.
+//! StrataDB version 1 disk storage and bounded buffer pool.
+mod buffer;
+pub use buffer::{BufferPoolManager, CacheStats, PageGuard};
 mod disk;
 mod format;
 mod page;
@@ -23,6 +25,9 @@ pub enum Error {
     InvalidPage(PageId),
     Full,
     PageLimit,
+    InvalidCapacity,
+    AllPinned,
+    PageBorrowed,
 }
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
@@ -38,6 +43,9 @@ impl std::fmt::Display for Error {
             Self::InvalidPage(id) => write!(f, "invalid page {}", id.0),
             Self::Full => f.write_str("insufficient page space"),
             Self::PageLimit => f.write_str("page ID limit reached"),
+            Self::InvalidCapacity => f.write_str("invalid or unavailable buffer capacity"),
+            Self::AllPinned => f.write_str("all buffer frames are pinned"),
+            Self::PageBorrowed => f.write_str("a read borrow is still active on this page"),
         }
     }
 }
