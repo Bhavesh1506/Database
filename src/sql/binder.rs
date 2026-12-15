@@ -244,6 +244,9 @@ fn select(db: &Database, q: Select) -> SqlResult<Query> {
 pub fn bind(db: &Database, stmt: Statement) -> SqlResult<Plan> {
     let mut scope = Scope::default();
     Ok(match stmt {
+        Statement::Begin => Plan::Begin,
+        Statement::Commit => Plan::Commit,
+        Statement::Rollback => Plan::Rollback,
         Statement::Create(n, c) => {
             crate::row::valid_name(&n).map_err(|e| Bind(e.to_string()))?;
             if db.table_named(&n).is_some() {

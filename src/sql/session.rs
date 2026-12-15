@@ -35,8 +35,14 @@ impl<'a> Session<'a> {
         self
     }
     pub fn execute(&mut self, sql: &str) -> SqlResult<Output> {
+        self.db.access()?;
         let plan = bind(self.db, parse(sql)?)?;
-        execute::run(self.db, plan, self.heap)
+        match plan {
+            Plan::Select(..) | Plan::Begin | Plan::Commit | Plan::Rollback => {
+                execute::run(self.db, plan, self.heap)
+            }
+            _ => self.db.statement(|db| execute::run(db, plan, self.heap)),
+        }
     }
 }
 impl Database {

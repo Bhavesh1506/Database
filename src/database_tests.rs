@@ -28,16 +28,21 @@ fn sql_propagates_storage_failure_and_blocks_stale_index_reads() {
     ));
     assert!(matches!(
         db.execute_sql("select * from a where v=1"),
-        Err(SqlError::Storage(Error::IndexUnavailable))
+        Err(SqlError::Storage(Error::RecoveryRequired(_)))
     ));
-    db.pool
-        .replace_test_disk(DiskManager::open_kind(&t.0, FileKind::Relational).unwrap());
-    db.close().unwrap();
-    assert!(Database::open(&t.0, 1).is_err());
+    drop(db);
+    let mut reopened = Database::open(&t.0, 1).unwrap();
+    assert_eq!(
+        reopened
+            .execute_sql("select * from a where v=1")
+            .unwrap()
+            .rows,
+        [vec![Int(1)]]
+    );
 }
 
 #[test]
-fn failed_index_maintenance_blocks_queries_and_reopen_detects_partial_update() {
+fn failed_index_publication_blocks_queries_until_reopen() {
     let t = common::Temp::new();
     let mut db = Database::create(&t.0, 1).unwrap();
     let a = db.create_table("a", schema()).unwrap();
@@ -47,24 +52,21 @@ fn failed_index_maintenance_blocks_queries_and_reopen_detects_partial_update() {
     let mut disk = DiskManager::open_kind(&t.0, FileKind::Relational).unwrap();
     disk.use_read_only_handle(&t.0).unwrap();
     db.pool.replace_test_disk(disk);
-    // Updating the heap succeeds in memory. Fetching the leaf must write it back.
+    // The read-only main file rejects publication of the staged update.
     assert!(matches!(db.update(a, id, &[Int(20)]), Err(Error::Io(_))));
     assert!(matches!(
         db.index_lookup(ix, &Int(10)),
-        Err(Error::IndexUnavailable)
+        Err(Error::RecoveryRequired(_))
     ));
     assert!(matches!(
         db.insert(a, &[Int(11)]),
-        Err(Error::IndexUnavailable)
+        Err(Error::RecoveryRequired(_))
     ));
-    assert_eq!(db.get(a, id).unwrap(), Some(vec![Int(20)]));
-    db.pool
-        .replace_test_disk(DiskManager::open_kind(&t.0, FileKind::Relational).unwrap());
-    db.close().unwrap();
-    assert!(matches!(
-        Database::open(&t.0, 1),
-        Err(Error::Corrupt("index key mismatch"))
-    ));
+    assert!(matches!(db.get(a, id), Err(Error::RecoveryRequired(_))));
+    drop(db);
+    let db = Database::open(&t.0, 1).unwrap();
+    db.verify_index(ix).unwrap();
+    assert_eq!(db.get(a, id).unwrap(), Some(vec![Int(10)]));
 }
 
 #[test]
@@ -81,12 +83,16 @@ fn rejected_catalog_append_and_writeback_leave_heap_usable() {
     assert!(matches!(db.create_table("b", schema()), Err(Error::Io(_))));
     assert_eq!(db.tables().count(), 1);
     assert_eq!(db.page_count(), 2);
+    assert!(matches!(
+        db.update(a, id, &[Int(20)]),
+        Err(Error::RecoveryRequired(_))
+    ));
+    assert!(db.sync().is_err());
+    assert!(db.create_table("b", schema()).is_err());
+    drop(db);
+    let mut db = Database::open(&t.0, 1).unwrap();
+    assert_eq!(db.get(a, id).unwrap(), Some(vec![Int(10)]));
     db.update(a, id, &[Int(20)]).unwrap();
-    assert!(matches!(db.sync(), Err(Error::Io(_))));
-    assert!(matches!(db.create_table("b", schema()), Err(Error::Io(_))));
-    assert_eq!(db.get(a, id).unwrap(), Some(vec![Int(20)]));
-    db.pool
-        .replace_test_disk(DiskManager::open_kind(&t.0, FileKind::Relational).unwrap());
     let b = db.create_table("b", schema()).unwrap();
     assert_eq!(b, TableId(3));
     db.close().unwrap();

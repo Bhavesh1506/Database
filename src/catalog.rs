@@ -6,7 +6,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TableId(pub u32);
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Table {
     pub id: TableId,
     pub name: String,

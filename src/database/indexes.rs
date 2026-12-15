@@ -69,6 +69,7 @@ pub(super) struct Change {
 
 impl Database {
     pub(super) fn ready(&self) -> Result<()> {
+        self.access()?;
         if self.poisoned {
             Err(Error::IndexUnavailable)
         } else {
@@ -101,6 +102,15 @@ impl Database {
         Ok(Tree::new(info, col.data_type, col.nullable))
     }
     pub fn create_index(
+        &mut self,
+        table: TableId,
+        name: &str,
+        column: &str,
+        unique: bool,
+    ) -> Result<IndexId> {
+        self.statement(|db| db.add_index(table, name, column, unique))
+    }
+    fn add_index(
         &mut self,
         table: TableId,
         name: &str,
@@ -167,6 +177,9 @@ impl Database {
     }
 
     pub fn rebuild_index(&mut self, id: IndexId) -> Result<()> {
+        self.statement(|db| db.rebuild(id))
+    }
+    fn rebuild(&mut self, id: IndexId) -> Result<()> {
         let pos = self.position(id)?;
         let tree = self.build(self.indexes[pos].info.clone())?;
         let old = std::mem::replace(&mut self.indexes[pos], tree);
@@ -176,6 +189,9 @@ impl Database {
         Ok(())
     }
     pub fn drop_index(&mut self, id: IndexId) -> Result<()> {
+        self.statement(|db| db.retire_index(id))
+    }
+    fn retire_index(&mut self, id: IndexId) -> Result<()> {
         let pos = self.position(id)?;
         self.poisoned = true;
         write(&self.pool, PageId(id.0), b"IXD1")?;

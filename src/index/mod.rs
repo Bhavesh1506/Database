@@ -40,6 +40,7 @@ pub struct IndexStats {
     pub redistributions: u64,
 }
 
+#[derive(Clone)]
 pub(crate) struct Tree {
     pub info: IndexInfo,
     ty: DataType,

@@ -11,11 +11,13 @@ pub struct RowId {
     pub generation: u64,
 }
 
+#[derive(Clone)]
 struct Space {
     page: PageId,
     available: usize,
 }
 
+#[derive(Clone)]
 pub(crate) struct HeapTable {
     pub table: Table,
     pages: Vec<Space>,

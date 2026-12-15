@@ -60,6 +60,9 @@ pub struct Select {
 }
 #[derive(Debug)]
 pub enum Statement {
+    Begin,
+    Commit,
+    Rollback,
     Create(String, Vec<Column>),
     Index(String, String, String, bool),
     Drop(String),

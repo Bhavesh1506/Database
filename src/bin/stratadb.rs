@@ -122,7 +122,12 @@ fn meta(db: &Database, cmd: &str) -> Result<bool> {
                 );
             }
         }
-        ".stats" => println!("{} pages, {:?}", db.page_count(), db.stats()),
+        ".stats" => println!(
+            "{} pages, {:?}, {:?}",
+            db.page_count(),
+            db.stats(),
+            db.transaction_state()
+        ),
         ".sync" => {
             db.sync()?;
             println!("Synchronized");

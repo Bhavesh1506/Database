@@ -12,6 +12,7 @@ mod row;
 pub mod sql;
 pub use catalog::{Table, TableId};
 pub use database::Database;
+pub use database::TransactionState;
 pub use heap::RowId;
 pub use row::{Column, ColumnId, DataType, Row, Schema, Value};
 mod buffer;
@@ -33,6 +34,8 @@ pub struct RecordId {
 
 #[derive(Debug)]
 pub enum Error {
+    Transaction(&'static str),
+    RecoveryRequired(&'static str),
     Io(std::io::Error),
     Corrupt(&'static str),
     UnsupportedVersion(u16),
@@ -65,6 +68,8 @@ impl From<std::io::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Transaction(s) => write!(f, "transaction: {s}"),
+            Self::RecoveryRequired(s) => write!(f, "reopen for recovery: {s}"),
             Self::KeyTooLarge => f.write_str("indexed text exceeds 384 UTF-8 bytes"),
             Self::UnknownIndex => f.write_str("unknown index"),
             Self::DuplicateIndex => f.write_str("duplicate index name"),

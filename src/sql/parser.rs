@@ -163,6 +163,16 @@ impl Parser {
         }
     }
     fn statement(&mut self) -> SqlResult<Statement> {
+        if self.take("begin") {
+            self.take("transaction");
+            return Ok(Statement::Begin);
+        }
+        if self.take("commit") {
+            return Ok(Statement::Commit);
+        }
+        if self.take("rollback") {
+            return Ok(Statement::Rollback);
+        }
         if self.take("create") {
             if self.take("table") {
                 let name = self.name()?;

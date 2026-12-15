@@ -3,6 +3,9 @@ use crate::{IndexId, Schema, TableId};
 pub type Scalar = Expr<usize>;
 #[derive(Debug)]
 pub enum Plan {
+    Begin,
+    Commit,
+    Rollback,
     Create(String, Schema),
     Index(String, TableId, String, bool),
     Drop(IndexId),

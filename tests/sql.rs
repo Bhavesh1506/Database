@@ -174,7 +174,7 @@ fn updates_and_reopen() -> SqlResult<()> {
     }
     assert_eq!(
         rows(&mut db, "select id from t order by id"),
-        [vec![Int(1)], vec![Int(12)], vec![Int(14)], vec![Int(20)]]
+        [vec![Int(1)], vec![Int(12)], vec![Int(14)]]
     );
     rows(&mut db, "drop index ss");
     assert!(db.index_named("ss").is_none());

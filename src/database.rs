@@ -7,6 +7,8 @@ use crate::{
 };
 use std::path::Path;
 mod indexes;
+mod transactions;
+pub use transactions::TransactionState;
 
 #[cfg(test)]
 #[path = "database_tests.rs"]
@@ -14,6 +16,7 @@ mod tests;
 
 /// Single-owner relational database. All heap and catalog access uses the pool.
 pub struct Database {
+    tx: transactions::Manager,
     pool: BufferPoolManager,
     heaps: Vec<HeapTable>,
     indexes: Vec<Tree>,
@@ -61,6 +64,7 @@ impl Database {
             }
         }
         let mut db = Self {
+            tx: Default::default(),
             pool,
             heaps,
             indexes: Vec::new(),
@@ -72,6 +76,9 @@ impl Database {
     }
 
     pub fn create_table(&mut self, name: &str, schema: Schema) -> Result<TableId> {
+        self.statement(|db| db.add_table(name, schema))
+    }
+    fn add_table(&mut self, name: &str, schema: Schema) -> Result<TableId> {
         self.ready()?;
         crate::row::valid_name(name)?;
         if self.table_named(name).is_some() {
@@ -95,6 +102,7 @@ impl Database {
     }
 
     fn heap_index(&self, id: TableId) -> Result<usize> {
+        self.access()?;
         self.heaps
             .binary_search_by_key(&id.0, |h| h.table.id.0)
             .map_err(|_| Error::UnknownTable)
@@ -109,6 +117,9 @@ impl Database {
         Ok(&self.heaps[self.heap_index(id)?].table)
     }
     pub fn insert(&mut self, table: TableId, row: &[Value]) -> Result<RowId> {
+        self.statement(|db| db.add_row(table, row))
+    }
+    fn add_row(&mut self, table: TableId, row: &[Value]) -> Result<RowId> {
         let i = self.heap_index(table)?;
         self.ready()?;
         let changes = self.prepare(table, None, Some(row))?;
@@ -121,10 +132,10 @@ impl Database {
     }
     /// Keeps the original ID. Full means growth would require relocation.
     pub fn update(&mut self, table: TableId, id: RowId, row: &[Value]) -> Result<bool> {
-        self.modify(table, id, Some(row))
+        self.statement(|db| db.modify(table, id, Some(row)))
     }
     pub fn delete(&mut self, table: TableId, id: RowId) -> Result<bool> {
-        self.modify(table, id, None)
+        self.statement(|db| db.modify(table, id, None))
     }
     fn modify(&mut self, table: TableId, id: RowId, row: Option<&[Value]>) -> Result<bool> {
         self.ready()?;
@@ -152,13 +163,18 @@ impl Database {
         self.pool.stats()
     }
     pub fn flush(&self) -> Result<()> {
+        self.access()?;
         self.pool.flush_all()
     }
     pub fn sync(&self) -> Result<()> {
+        self.access()?;
         self.pool.sync()
     }
     /// Synchronize and consume this handle. Use sync first to retain it on error.
-    pub fn close(self) -> Result<()> {
+    pub fn close(mut self) -> Result<()> {
+        if self.tx.start.is_some() {
+            self.rollback()?;
+        }
         self.sync()
     }
 }

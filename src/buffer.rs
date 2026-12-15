@@ -171,6 +171,15 @@ impl State {
 }
 
 impl BufferPoolManager {
+    pub(crate) fn disk<T>(&self, op: impl FnOnce(&mut DiskManager) -> T) -> T {
+        op(&mut self.state.borrow_mut().disk)
+    }
+    pub(crate) fn invalidate(&mut self) {
+        let state = self.state.get_mut();
+        state.frames.clear();
+        state.table.clear();
+        state.lru.clear();
+    }
     #[cfg(test)]
     pub(crate) fn replace_test_disk(&self, disk: DiskManager) {
         self.state.borrow_mut().disk = disk;

@@ -378,18 +378,24 @@ fn late_build_failure_releases_nodes_and_preserves_other_indexes() -> Result<()>
         db.insert(table, &row(i))?;
     }
     let bad = db.insert(table, &[Int(-1), String("z".repeat(385)), Bool(false)])?;
+    let before_failure = db.page_count();
     assert!(matches!(
         db.create_index(table, "text", "text", false),
         Err(Error::KeyTooLarge)
     ));
     assert!(db.index_named("text").is_none());
+    assert_eq!(db.page_count(), before_failure);
     db.close()?;
     let mut db = Database::open(&t.0, 1)?;
     assert_eq!(lookup(&db, ix, -1), [bad]);
     db.update(table, bad, &row(-1))?;
     let pages = db.page_count();
     let text = db.create_index(table, "text", "text", true)?;
-    assert_eq!(db.page_count(), pages + 1);
+    let stats = db.validate_index(text)?;
+    assert_eq!(
+        db.page_count() as usize,
+        pages as usize + 1 + stats.leaves + stats.internal
+    );
     assert!(matches!(
         db.update(table, bad, &[Int(-3), row(2)[1].clone(), Bool(true)]),
         Err(Error::UniqueViolation)

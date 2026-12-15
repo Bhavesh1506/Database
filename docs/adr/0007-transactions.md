@@ -1,0 +1,7 @@
+# 0007 • One transaction per Database
+
+Accept a statement only if all its effects fit the private overlay. Database owns the session across short SQL calls. Both direct Rust mutations and SQL statements enter the same boundary. One outer statement can invoke several row operations. BEGIN preserves a catalog snapshot. Each statement saves heap directories, index descriptors, ownership sets, free list, allocation count and shared immutable images. A failure clears frames and restores the savepoint. COMMIT publishes the final images. ROLLBACK restores the original catalog and discards all frames. Tentative identifiers must be discarded by callers on rollback.
+
+Every heap, catalog and tree edit including splits, root replacement, retirement and rebuilding uses the private pool. Dirty eviction, flush and destruction reach DiskManager::write. Allocation formerly appended and published a header there. Redirect both to an overlay below frames. Flush at each statement boundary. No page pins survive a statement. NO-STEAL avoids undo on disk. Reserve at most 4096 distinct modified pages (16 MiB) plus one statement snapshot of up to the same size. Metadata mirrors existing in-memory directories and scales with database size. No spill. A limit error rolls back the statement. A pool frame limit alone could deadlock a one-frame split.
+
+Phase 7 alone provides in-process staging only. Direct publication during this intermediate checkpoint can fail partway through. Do not use it for crash safety.

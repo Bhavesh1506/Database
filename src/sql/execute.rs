@@ -215,6 +215,18 @@ fn modify(
 
 pub fn run(db: &mut Database, plan: Plan, heap: bool) -> SqlResult<Output> {
     let n = match plan {
+        Plan::Begin => {
+            db.begin()?;
+            0
+        }
+        Plan::Commit => {
+            db.commit()?;
+            0
+        }
+        Plan::Rollback => {
+            db.rollback()?;
+            0
+        }
         Plan::Create(n, s) => {
             db.create_table(&n, s)?;
             0
