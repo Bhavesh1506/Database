@@ -24,14 +24,21 @@ impl Output {
 }
 pub struct Session<'a> {
     db: &'a mut Database,
-    heap: bool,
+    options: physical::Options,
 }
 impl<'a> Session<'a> {
     pub fn new(db: &'a mut Database) -> Self {
-        Self { db, heap: false }
+        Self {
+            db,
+            options: Default::default(),
+        }
     }
     pub fn force_heap(mut self, force: bool) -> Self {
-        self.heap = force;
+        self.options.heap = force;
+        self
+    }
+    pub fn force_nested(mut self, force: bool) -> Self {
+        self.options.nested = force;
         self
     }
     pub fn execute(&mut self, sql: &str) -> SqlResult<Output> {
@@ -45,8 +52,8 @@ impl<'a> Session<'a> {
             | Plan::Begin
             | Plan::BeginReadOnly
             | Plan::Commit
-            | Plan::Rollback => execute::run(self.db, plan, self.heap),
-            _ => self.db.statement(|db| execute::run(db, plan, self.heap)),
+            | Plan::Rollback => execute::run(self.db, plan, self.options),
+            _ => self.db.statement(|db| execute::run(db, plan, self.options)),
         }
     }
 }

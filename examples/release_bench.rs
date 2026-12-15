@@ -150,13 +150,22 @@ fn run(n: usize) -> SqlResult<()> {
                 false,
                 n,
             ),
+            (
+                "nested",
+                "select a.id from a join b on a.k=b.k".into(),
+                false,
+                n,
+            ),
         ]);
     }
     for round in 0..=3 {
         for (name, q, heap, expected) in &cases {
             let stats = db.stats();
             let start = Instant::now();
-            let out = Session::new(&mut db).force_heap(*heap).execute(q)?;
+            let out = Session::new(&mut db)
+                .force_heap(*heap)
+                .force_nested(*name == "nested")
+                .execute(q)?;
             report(&db, n, name, round, start, stats, out.rows.len());
             assert_eq!(out.rows.len(), *expected);
             if name == &"point" {

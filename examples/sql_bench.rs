@@ -104,7 +104,7 @@ fn main() -> SqlResult<()> {
             (&*eq, "IndexLookup"),
             (&*range, "IndexRange"),
             (filter, "HeapScan"),
-            (join, "NestedLoop"),
+            (join, "HashJoin"),
         ] {
             let plan = db.execute_sql(&format!("explain {query}"))?;
             assert!(format!("{:?}", plan.rows).contains(expected));

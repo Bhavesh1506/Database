@@ -53,6 +53,8 @@ def run(seed):
                 f"UPDATE data SET k=k+1 WHERE k={low}",
                 f"DELETE FROM data WHERE k={high} AND id%3=0",
                 "SELECT d.id,t.title FROM data d JOIN tags t ON t.k=d.k ORDER BY d.id,t.title",
+                "SELECT d.id,t.title FROM data d JOIN tags t ON d.k=t.k AND d.label<>t.title ORDER BY d.id,t.title LIMIT 9 OFFSET 2",
+                "SELECT id,k FROM data ORDER BY k DESC,id LIMIT 13 OFFSET 23",
                 "SELECT id,label FROM data WHERE label IS NULL ORDER BY id",
                 "SELECT id,k,label FROM data ORDER BY id",
             ]
@@ -96,5 +98,5 @@ def run(seed):
 
 
 if __name__ == "__main__":
-    for selected_seed in (7943, 20261213):
+    for selected_seed in (7943, 20261213, 104729, 881726):
         run(selected_seed)

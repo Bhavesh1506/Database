@@ -88,10 +88,64 @@ pub fn choose(
     }
     path
 }
-pub fn explain(q: &Query, access: &Access) -> String {
+#[derive(Default, Clone, Copy)]
+pub(super) struct Options {
+    pub heap: bool,
+    pub nested: bool,
+}
+pub(super) type JoinKey = Option<(usize, usize)>;
+fn join_key(e: &Scalar, width: usize) -> JoinKey {
+    match e {
+        Expr::Binary(Op::And, a, b) => join_key(a, width).or_else(|| join_key(b, width)),
+        Expr::Binary(Op::Eq, a, b) => {
+            let (Expr::Column(x), Expr::Column(y)) = (a.as_ref(), b.as_ref()) else {
+                return None;
+            };
+            let (left, right) = (*x.min(y), *x.max(y));
+            if left < width && right >= width {
+                Some((left, right - width))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+pub(super) fn joins(db: &Database, q: &Query, force: bool) -> SqlResult<Vec<JoinKey>> {
+    if q.joins.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut width = db
+        .table(
+            q.source
+                .ok_or_else(|| SqlError::Execution("missing join source".into()))?,
+        )?
+        .schema
+        .columns()
+        .len();
+    q.joins
+        .iter()
+        .map(|(t, on)| {
+            // Eager arithmetic must still see errors on rejected pairs.
+            let key = if force || fallible(on) {
+                None
+            } else {
+                join_key(on, width)
+            };
+            width += db.table(*t)?.schema.columns().len();
+            Ok(key)
+        })
+        .collect()
+}
+pub fn explain(q: &Query, access: &Access, joins: &[JoinKey]) -> String {
     let mut steps = vec![format!("{access:?}")];
-    for (t, _) in &q.joins {
-        steps.push(format!("NestedLoop HeapScan({t:?})"));
+    for ((t, _), key) in q.joins.iter().zip(joins) {
+        let method = if key.is_some() {
+            "HashJoin (bounded)"
+        } else {
+            "NestedLoop"
+        };
+        steps.push(format!("{method} HeapScan({t:?})"));
     }
     if q.filter.is_some() {
         steps.push("ResidualFilter".into());

@@ -38,7 +38,48 @@ impl Budget {
         Ok(())
     }
 }
-fn join<'a>(mut outer: Stream<'a>, inner: Vec<Row>, on: &'a Scalar) -> Stream<'a> {
+struct Buckets {
+    probe: usize,
+    heads: HashMap<Value, usize>,
+    next: Vec<usize>,
+}
+#[cfg(test)]
+#[test]
+fn oversized_hash_table_uses_nested_fallback() {
+    let rows = vec![vec![Value::Int(4)], vec![Value::Int(4)]];
+    let mut remaining = 1;
+    assert!(build(&rows, Some((0, 0)), &mut remaining).is_none());
+    assert_eq!(remaining, 1);
+}
+fn build(inner: &[Row], key: physical::JoinKey, remaining: &mut usize) -> Option<Buckets> {
+    let (probe, col) = key?;
+    let mut bytes = inner.len().checked_mul(128)?;
+    for row in inner {
+        if let Value::String(s) = &row[col] {
+            bytes = bytes.checked_add(s.len())?;
+        }
+    }
+    if bytes > *remaining {
+        return None;
+    }
+    let mut heads = HashMap::new();
+    heads.try_reserve(inner.len()).ok()?;
+    let mut next = vec![inner.len(); inner.len()];
+    // Reverse linking preserves original inner scan order, including duplicates.
+    for (i, row) in inner.iter().enumerate().rev() {
+        if row[col] != Value::Null {
+            next[i] = heads.insert(row[col].clone(), i).unwrap_or(inner.len());
+        }
+    }
+    *remaining -= bytes;
+    Some(Buckets { probe, heads, next })
+}
+fn join<'a>(
+    mut outer: Stream<'a>,
+    inner: Vec<Row>,
+    on: &'a Scalar,
+    buckets: Option<Buckets>,
+) -> Stream<'a> {
     let mut current = Vec::new();
     let mut pos = inner.len();
     Box::new(std::iter::from_fn(move || {
@@ -51,14 +92,21 @@ fn join<'a>(mut outer: Stream<'a>, inner: Vec<Row>, on: &'a Scalar) -> Stream<'a
                     Err(e) => return Some(Err(e)),
                     Ok(row) => current = row,
                 }
-                pos = 0;
+                pos = if let Some(b) = &buckets {
+                    let Some(&first) = b.heads.get(&current[b.probe]) else {
+                        continue;
+                    };
+                    first
+                } else {
+                    0
+                };
             }
             let row = timed!("join_copy", {
                 let mut row = current.clone();
                 row.extend_from_slice(&inner[pos]);
                 row
             });
-            pos += 1;
+            pos = buckets.as_ref().map_or(pos + 1, |b| b.next[pos]);
             match passes(Some(on), &row, &[]) {
                 Ok(true) => return Some(Ok(row)),
                 Ok(false) => {}
@@ -68,10 +116,21 @@ fn join<'a>(mut outer: Stream<'a>, inner: Vec<Row>, on: &'a Scalar) -> Stream<'a
     }))
 }
 
-fn select(db: &Database, q: &Query, heap: bool, explain: bool) -> SqlResult<Output> {
+fn select(
+    db: &Database,
+    q: &Query,
+    options: physical::Options,
+    explain: bool,
+) -> SqlResult<Output> {
+    let joins = physical::joins(db, q, options.nested)?;
     let path = timed!(
         "plan",
-        physical::choose(db, q.source, q.filter.as_ref(), heap || !q.joins.is_empty())
+        physical::choose(
+            db,
+            q.source,
+            q.filter.as_ref(),
+            options.heap || !q.joins.is_empty()
+        )
     );
     span!("select");
     if explain {
@@ -79,7 +138,7 @@ fn select(db: &Database, q: &Query, heap: bool, explain: bool) -> SqlResult<Outp
             vec!["logical".into(), "physical".into()],
             vec![vec![
                 Value::String(q.logical()),
-                Value::String(physical::explain(q, &path)),
+                Value::String(physical::explain(q, &path, &joins)),
             ]],
         ));
     }
@@ -90,14 +149,16 @@ fn select(db: &Database, q: &Query, heap: bool, explain: bool) -> SqlResult<Outp
     }
     let mut budget = Budget::default();
     let mut stream = scan(db, &path)?;
-    for (id, on) in &q.joins {
+    let mut remaining = 8 * 1024 * 1024;
+    for ((id, on), key) in q.joins.iter().zip(joins) {
         let mut inner = Vec::new();
         for entry in db.scan(*id)? {
             let row = entry?.1;
             budget.charge(&row)?;
             inner.push(row);
         }
-        stream = join(stream, inner, on);
+        let buckets = build(&inner, key, &mut remaining);
+        stream = join(stream, inner, on, buckets);
     }
     let mut results = Vec::new();
     let mut skip = q.offset;
@@ -229,7 +290,7 @@ fn modify(
     Ok(n)
 }
 
-pub fn run(db: &mut Database, plan: Plan, heap: bool) -> SqlResult<Output> {
+pub fn run(db: &mut Database, plan: Plan, options: physical::Options) -> SqlResult<Output> {
     let n = match plan {
         Plan::Begin => {
             db.begin()?;
@@ -259,7 +320,7 @@ pub fn run(db: &mut Database, plan: Plan, heap: bool) -> SqlResult<Output> {
             db.drop_index(id)?;
             0
         }
-        Plan::Select(q, explain) => return select(db, &q, heap, explain),
+        Plan::Select(q, explain) => return select(db, &q, options, explain),
         Plan::Insert(t, slots, values) => {
             let width = db.table(t)?.schema.columns().len();
             let n = values.len();
