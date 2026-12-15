@@ -18,7 +18,13 @@ fn migrate_legacy_copy_and_exclude_second_writer() {
     drop(db);
     verify(&new.0, false);
 }
-use crate::{Database, Value::Int, common::Temp};
+use crate::{Database, SharedDatabase, Value::Int, common::Temp};
+use std::{
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+const LIMIT: Duration = Duration::from_secs(15);
 use std::{fs, process::Command};
 fn workload(db: &mut Database) {
     db.begin().unwrap();
@@ -97,6 +103,28 @@ fn child() {
         return;
     };
     let point = std::env::var("STRATA_POINT").unwrap();
+    if point == "compete" {
+        assert!(Database::open(&path, 1).is_err());
+        assert!(SharedDatabase::open(&path, 1).is_err());
+        std::process::exit(75);
+    }
+    if let Some(fault) = point.strip_prefix("shared-") {
+        if fault == "replay" {
+            wal::arm(fault, true);
+        }
+        let db = SharedDatabase::open(path, 1).unwrap();
+        assert_ne!(fault, "replay");
+        let mut s = db.session().unwrap();
+        s.begin().unwrap();
+        s.execute("update accounts set balance=balance+1 where id=1")
+            .unwrap();
+        wal::arm(fault, true);
+        s.commit().unwrap();
+        if fault == "ack" {
+            std::process::exit(75);
+        }
+        panic!("missed shared fault {point}");
+    }
     if point == "replay" {
         wal::arm(&point, true);
         let _db = Database::open(path, 1).unwrap();
@@ -112,14 +140,94 @@ fn child() {
     panic!("missed fault {point}");
 }
 fn terminate(path: &Path, point: &str) {
-    let status = Command::new(std::env::current_exe().unwrap())
+    let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "disk::crash::child"])
         .env("STRATA_CHILD_PATH", path)
         .env("STRATA_POINT", point)
         .stdout(std::process::Stdio::null())
-        .status()
+        .spawn()
         .unwrap();
+    let deadline = Instant::now() + LIMIT;
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("child timeout at {point}");
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
     assert_eq!(status.code(), Some(75), "{point}");
+}
+#[test]
+fn process_ownership_and_recovery_before_sessions() {
+    for fault in ["wal_sync", "durable", "page", "checkpoint", "ack"] {
+        let t = Temp::new();
+        drop(setup(&t.0));
+        let db = SharedDatabase::open(&t.0, 1).unwrap();
+        terminate(&t.0, "compete");
+        drop(db);
+        terminate(&t.0, &format!("shared-{fault}"));
+        if fault == "durable" {
+            terminate(&t.0, "shared-replay");
+        }
+        let db = SharedDatabase::open(&t.0, 1).unwrap();
+        let mut s = db.session().unwrap();
+        assert_eq!(
+            s.execute("select balance from accounts where id=1")
+                .unwrap()
+                .rows,
+            [vec![Int(if fault == "wal_sync" { 50 } else { 51 })]]
+        );
+    }
+}
+#[test]
+fn failed_publication_fences_queued_readers() {
+    for point in ["wal_sync", "published", "page", "db_sync", "checkpoint"] {
+        let t = Temp::new();
+        drop(setup(&t.0));
+        let db = SharedDatabase::open(&t.0, 1).unwrap();
+        let mut writer = db.session().unwrap();
+        writer.begin().unwrap();
+        writer
+            .execute("update accounts set balance=17 where id=1")
+            .unwrap();
+        let owner = db.clone();
+        let (tx, rx) = mpsc::channel();
+        let job = thread::spawn(move || {
+            let mut reader = owner.session().unwrap();
+            reader.set_timeout(LIMIT);
+            tx.send(reader.begin_read_only()).unwrap();
+        });
+        let end = Instant::now() + LIMIT;
+        while db.locks().unwrap().waiting_readers == 0 {
+            assert!(Instant::now() < end);
+            thread::yield_now();
+        }
+        wal::arm(point, false);
+        assert!(matches!(writer.commit(), Err(Error::CommitFailed { .. })));
+        assert!(matches!(
+            rx.recv_timeout(LIMIT).unwrap(),
+            Err(Error::RecoveryRequired(_))
+        ));
+        job.join().unwrap();
+        assert!(db.locks().unwrap().blocked);
+        assert!(db.session().is_err());
+        assert!(writer.begin().is_err());
+        drop(writer);
+        drop(db);
+        let db = SharedDatabase::open(&t.0, 1).unwrap();
+        assert_eq!(
+            db.session()
+                .unwrap()
+                .execute("select balance from accounts where id=1")
+                .unwrap()
+                .rows,
+            [vec![Int(if point == "wal_sync" { 50 } else { 17 })]]
+        );
+    }
 }
 #[test]
 fn process_exits() {

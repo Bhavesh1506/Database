@@ -61,6 +61,7 @@ pub struct Select {
 #[derive(Debug)]
 pub enum Statement {
     Begin,
+    BeginReadOnly,
     Commit,
     Rollback,
     Create(String, Vec<Column>),

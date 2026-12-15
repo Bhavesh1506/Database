@@ -105,12 +105,33 @@ fn append_record(out: &mut Vec<u8>, id: u32, b: &Block) {
     out.extend_from_slice(b);
 }
 
+#[derive(Clone)]
 pub(super) struct Log {
     path: PathBuf,
     identity: Identity,
     pub(super) generation: u64,
 }
 impl Log {
+    // Called only after the process owner has recovered, under a session lease.
+    pub(super) fn attach(&self, file: &mut File) -> Result<(Self, u32)> {
+        let mut b = [0; PAGE_SIZE];
+        file.rewind()?;
+        file.read_exact(&mut b)?;
+        let count = word(&b, 12);
+        let generation = u64_at(&b, 36)?;
+        if self.path.try_exists()?
+            || generation < self.generation
+            || b != header(self.identity, generation, count)
+            || file.metadata()?.len() != size(count)
+        {
+            return Err(Error::RecoveryRequired(
+                "unexpected database identity, generation, size or WAL",
+            ));
+        }
+        let mut log = self.clone();
+        log.generation = generation;
+        Ok((log, count))
+    }
     fn pending(&self) -> PathBuf {
         self.path.with_added_extension(format!(
             "{:032x}.pending",

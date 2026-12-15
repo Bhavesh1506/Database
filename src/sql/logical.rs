@@ -4,6 +4,7 @@ pub type Scalar = Expr<usize>;
 #[derive(Debug)]
 pub enum Plan {
     Begin,
+    BeginReadOnly,
     Commit,
     Rollback,
     Create(String, Schema),

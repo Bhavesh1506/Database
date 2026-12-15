@@ -7,7 +7,7 @@ pub struct Output {
     pub affected: Option<usize>,
 }
 impl Output {
-    pub(super) fn changed(n: usize) -> Self {
+    pub(crate) fn changed(n: usize) -> Self {
         Self {
             columns: vec![],
             rows: vec![],
@@ -36,11 +36,16 @@ impl<'a> Session<'a> {
     }
     pub fn execute(&mut self, sql: &str) -> SqlResult<Output> {
         self.db.access()?;
-        let plan = bind(self.db, parse(sql)?)?;
+        self.execute_statement(parse(sql)?)
+    }
+    pub(crate) fn execute_statement(&mut self, statement: Statement) -> SqlResult<Output> {
+        let plan = bind(self.db, statement)?;
         match plan {
-            Plan::Select(..) | Plan::Begin | Plan::Commit | Plan::Rollback => {
-                execute::run(self.db, plan, self.heap)
-            }
+            Plan::Select(..)
+            | Plan::Begin
+            | Plan::BeginReadOnly
+            | Plan::Commit
+            | Plan::Rollback => execute::run(self.db, plan, self.heap),
             _ => self.db.statement(|db| execute::run(db, plan, self.heap)),
         }
     }

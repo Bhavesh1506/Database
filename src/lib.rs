@@ -5,6 +5,8 @@ mod catalog;
 #[path = "../tests/common/mod.rs"]
 mod common;
 mod database;
+mod shared;
+pub use shared::{LockStatus, Mode, SharedDatabase, SharedSession};
 mod heap;
 mod index;
 pub use index::{IndexId, IndexInfo, IndexStats};
@@ -34,6 +36,7 @@ pub struct RecordId {
 
 #[derive(Debug)]
 pub enum Error {
+    LockTimeout,
     Transaction(&'static str),
     CommitFailed {
         outcome: &'static str,
@@ -72,6 +75,7 @@ impl From<std::io::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::LockTimeout => f.write_str("database lock timeout"),
             Self::Transaction(s) => write!(f, "transaction: {s}"),
             Self::CommitFailed { outcome, cause } => {
                 write!(f, "{outcome}, reopen required: {cause}")

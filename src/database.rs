@@ -46,7 +46,7 @@ impl Database {
         Self::load(DiskManager::open_kind(path, FileKind::Relational)?, frames)
     }
 
-    fn load(disk: DiskManager, frames: usize) -> Result<Self> {
+    pub(crate) fn load(disk: DiskManager, frames: usize) -> Result<Self> {
         let pool = BufferPoolManager::new(disk, frames)?;
         let mut heaps: Vec<HeapTable> = Vec::new();
         let mut catalog = indexes::Bootstrap::default();
@@ -174,6 +174,9 @@ impl Database {
     }
     pub fn stats(&self) -> CacheStats {
         self.pool.stats()
+    }
+    pub fn resident_page_bytes(&self) -> usize {
+        self.pool.resident_count() * crate::PAGE_SIZE
     }
     pub fn flush(&self) -> Result<()> {
         self.access()?;

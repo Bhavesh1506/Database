@@ -1,6 +1,10 @@
 # StrataDB
 
-An educational embedded database in Rust 2024. Phases 0 through 8 cover disk pages, a bounded buffer pool, typed heap tables, a persistent catalog, single-column B+ trees a SQL query engine and serialized transactions with redo recovery. The engine uses only the standard library.
+An educational embedded database in Rust 2024. Phases 0 through 9 cover disk pages, a bounded buffer pool, typed heap tables, a persistent catalog, single-column B+ trees, SQL, redo recovery and concurrent sessions. The engine uses only the standard library.
+
+## Try concurrent sessions
+
+Run `cargo run --bin concurrency_demo -- accounts.strata` with a fresh path. One owner admits multiple read-only transactions or one exclusive writer. See the [shared Rust API and isolation contract](docs/concurrency.md), [decision](docs/adr/0009-concurrency.md) and [reader scaling experiment](docs/benchmarks/phase9.md).
 
 ## Try SQL
 

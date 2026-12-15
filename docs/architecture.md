@@ -1,9 +1,10 @@
-# Architecture at Phase 8
+# Architecture at Phase 9
 
 One library crate serves the direct disk, buffered and relational demos. The public API is re-exported by [lib.rs](../src/lib.rs). Private modules separate responsibilities.
 
 | Module | Owns |
 |---|---|
+| [shared](../src/shared.rs) | OS owner lifetime, FIFO session admission, private workers and failure handling |
 | [transactions](../src/database/transactions.rs) | Session lifecycle, statement savepoints and rollback |
 | [WAL](../src/disk/wal.rs) | Database identity, publication, replay and checkpoint |
 | [database/indexes](../src/database/indexes.rs) | Catalog reconstruction, uniqueness checks, maintenance, row resolution and index lifecycle |
@@ -83,8 +84,8 @@ The [shell](../src/bin/stratadb.rs) owns one Database. [Session](../src/sql/sess
 
 See the [frontend decision](adr/0005-sql-frontend.md), [execution decision](adr/0006-query-execution.md) and [SQL contract](sql.md).
 
-## Planned boundaries
+## Concurrent sessions
 
-One Database owns the transaction. Concurrent readers, concurrent writers and MVCC remain out of scope.
+[SharedDatabase](concurrency.md) retains the original OS file ownership across worker lifetimes. It runs recovery once before admitting sessions. Each shared read or exclusive write lease gets a thread-local Database. The queue mutex never protects page data. A worker drops its frames before releasing its lease. Readers have independent read-only file positions and no write-ahead log publisher. The writer exclusively controls commit and checkpoint. See [ADR 0009](adr/0009-concurrency.md). Concurrent writers and MVCC remain out of scope.
 
 See [ADR 0001](adr/0001-pages.md) for the unchanged disk format decision. Keep future compatibility decisions in new ADRs.

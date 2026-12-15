@@ -227,6 +227,10 @@ pub fn run(db: &mut Database, plan: Plan, heap: bool) -> SqlResult<Output> {
             db.begin()?;
             0
         }
+        Plan::BeginReadOnly => {
+            db.begin_read_only()?;
+            0
+        }
         Plan::Commit => {
             db.commit()?;
             0

@@ -12,6 +12,42 @@ mod crash;
 #[cfg(test)]
 mod measure;
 mod wal;
+/// Retain the OS ownership handle until the last session and owner disappear.
+pub(crate) struct Owner {
+    file: File,
+    path: std::path::PathBuf,
+    log: wal::Log,
+}
+impl Owner {
+    pub(crate) fn new(disk: &DiskManager, path: &Path) -> Result<Self> {
+        Ok(Self {
+            file: disk.file.try_clone()?,
+            path: path.canonicalize()?,
+            log: disk.log.clone().ok_or(Error::WrongFormat)?,
+        })
+    }
+    pub(crate) fn worker(&self, writer: bool) -> Result<DiskManager> {
+        // try_clone shares the seek position. Only the exclusive writer can use it.
+        let mut file = if writer {
+            self.file.try_clone()?
+        } else {
+            File::open(&self.path)?
+        };
+        let (log, count) = self.log.attach(&mut file)?;
+        Ok(DiskManager {
+            file,
+            count,
+            kind: FileKind::Relational,
+            log: writer.then_some(log),
+            wal_bytes: 0,
+            stage: Stage {
+                count,
+                ..Default::default()
+            },
+            limit: MAX_PAGES,
+        })
+    }
+}
 /// One caller owns the database and coordinates all page copies.
 pub struct DiskManager {
     pub(crate) stage: Stage,
@@ -136,6 +172,8 @@ impl DiskManager {
     }
 
     pub fn read(&mut self, id: PageId) -> Result<SlottedPage> {
+        #[cfg(test)]
+        crate::shared::tests::read_probe();
         if let Some(bytes) = self.stage.images.get(&id) {
             return SlottedPage::decode(id, **bytes);
         }
@@ -157,6 +195,9 @@ impl DiskManager {
         Ok(self.file.sync_all()?)
     }
     fn stage_page(&mut self, page: &SlottedPage) -> Result<()> {
+        if self.log.is_none() {
+            return Err(Error::Transaction("read-only worker"));
+        }
         if self.stage.images.len() >= self.limit && !self.stage.images.contains_key(&page.id()) {
             return Err(Error::Transaction("page staging limit exceeded"));
         }

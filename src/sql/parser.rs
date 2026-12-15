@@ -165,6 +165,10 @@ impl Parser {
     fn statement(&mut self) -> SqlResult<Statement> {
         if self.take("begin") {
             self.take("transaction");
+            if self.take("read") {
+                self.need("only")?;
+                return Ok(Statement::BeginReadOnly);
+            }
             return Ok(Statement::Begin);
         }
         if self.take("commit") {

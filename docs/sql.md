@@ -1,4 +1,4 @@
-# SQL reference • Phase 8
+# SQL reference • Phase 9
 
 ## Running the shell
 
@@ -59,6 +59,8 @@ fn compare(db: &mut Database) -> SqlResult<()> {
 Pass one statement with an optional final semicolon. Output carries column names and owned rows for queries, or an affected count for writes. Syntax errors report a zero-based byte position in the statement. Binding errors cover names and types. Execution errors include checked arithmetic and materialization limits. Storage errors retain the original engine error.
 
 ## Transactions
+
+`BEGIN READ ONLY` and `BEGIN TRANSACTION READ ONLY` permit queries and reject mutations until COMMIT or ROLLBACK. With [shared sessions](concurrency.md), they hold a shared lock. Plain BEGIN immediately acquires exclusive access, including for an initial SELECT. Upgrades are rejected. Standalone SELECT and EXPLAIN SELECT use a shared lock. A timeout while waiting leaves the session idle. A statement error within a transaction leaves its lock held.
 
 ```sql
 BEGIN TRANSACTION;

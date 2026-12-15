@@ -238,3 +238,40 @@ Build the shell with `cargo build --bin stratadb` and run `python examples/bank.
 - Why does flushing uncommitted frames directly to the database break redo-only recovery?
 - What must survive a second interruption during replay?
 - Why might transaction batching lower time per insert yet increase memory use?
+
+## Phase 9 • Two readers and a waiting writer
+
+Run `cargo run --bin concurrency_demo -- lesson.strata` on a new path. Open [the demo](../src/bin/concurrency_demo.rs), [the queue](../src/shared.rs) and [the overlap test](../src/shared/tests.rs).
+
+### What crosses the thread boundary?
+
+A Rust thread owns the values captured by its move closure. Send means a value may move to another thread. Sync means shared references to it may travel between threads. Cloning SharedDatabase increments an Arc reference count. Arc makes shared ownership safe across threads. The Inner fields must still support safe sharing. A Mutex protects changes to the queue. A Condvar puts a waiter to sleep while releasing the mutex, then reacquires it so the waiter can check its conditions again.
+
+An RwLock also supports multiple readers or one writer. Its standard interface does not specify our FIFO and timeout policy. We implement that policy explicitly. Look at [buffer.rs](../src/buffer.rs). Rc counts pins without cross-thread atomic operations. RefCell checks mutable borrows at runtime. Cell stores dirty flags. Keeping those inside one thread lets us preserve guard lifetimes and eviction rules. Create a session inside its worker thread. Only the owner and coordination state need to be shared.
+
+### Follow the demo
+
+1. Two threads call begin_read_only. Each enters Inner::acquire, appends its session ID and requested mode, and takes a compatible lease. They leave the mutex before opening pages. Each receives a fresh private pool, catalog and file cursor. Duplicating a file handle can share its seek position, so [Owner::worker](../src/disk.rs) opens separate read handles.
+2. Each reader finds account 1 through the index and sends 50 to the main thread through a channel. Receiving both messages establishes that both transactions are active. Concurrency means tasks can make progress over overlapping lifetimes. Parallelism means work can run simultaneously on different cores. The overlap test pauses both queries inside actual disk reads. It demonstrates that both execute without a common query mutex. CPU scheduling still determines physical parallelism.
+3. The writer requests exclusive access. It waits with no queue mutex held. A later reader requests immediate entry and times out because the queued writer comes first. This prevents writer starvation from a continuing stream of new readers. A deadlock could arise if two readers each waited to upgrade while keeping their read leases. This engine rejects upgrades.
+4. Each reader queries again, sees 50, then commits. The last reader releases its lease. The writer enters, changes both balances and keeps the exclusive lease through the WAL checkpoint. Rust drops the worker Database before its Lease. Dropping an unfinished transaction instead discards staged edits.
+5. A new reader reloads the committed catalog, tree roots and pages. It sees 40. This is cache coherence by discarding old caches. The expense appears in the [measurements](benchmarks/phase9.md). OS file ownership remains with the shared instance even between leases, so another process cannot claim the database through a normal StrataDB open.
+
+### Isolation in concrete terms
+
+Reading a tentative debit would be a dirty read. Overwriting another writer's tentative edit would be a dirty write. Re-reading the same row and seeing a changed balance would be a non-repeatable read. Repeating a range scan and finding a new account would be a phantom. Holding the database lock until the end prevents all four. This is strict two-phase locking with one lock per transaction. The transaction acquires it before data access and releases it only at the end.
+
+Two clients can still separately read 50, each calculate 51 and each store 51 if those steps use separate transactions. One increment disappears. Prevent this lost update with a single arithmetic UPDATE or a write transaction around the complete decision. MVCC could let a reader follow an older committed version during a write. That requires version visibility, retention, reclamation and recovery rules that this engine does not yet have.
+
+### Exercises
+
+1. Change the demo's first reader to a writer. Predict which channel receive will time out and why. Keep the deadlines.
+2. In [the concurrency tests](../tests/concurrency.rs), add an indexed row between two separate read transactions and compare the results with two scans inside one read transaction.
+3. Compare one and eight point queries per lease using `cargo run --release --example concurrency_bench`. Explain which work is repeated per transaction.
+
+### Interview questions
+
+- Why would Arc alone fail to make a RefCell-backed pool thread-safe?
+- Why must a queued writer sometimes delay a compatible reader?
+- Why must the exclusive lease cover checkpointing and failed publication?
+- How does a filesystem ownership lock differ from the transaction queue?

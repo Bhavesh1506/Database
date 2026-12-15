@@ -1,0 +1,9 @@
+# 0009 • Private workers under database-wide locks
+
+Use one process owner and one FIFO gate per shared database. A transaction acquires one shared read lease or one exclusive write lease before loading the database and holds it through final cleanup. Plain BEGIN is write capable. BEGIN READ ONLY cannot upgrade. Each standalone SELECT takes a read lease. Each standalone mutation takes a write lease. This is strict two-phase locking at database granularity. Supported transactions serialize in grant order, with overlapping readers interchangeable. Cross-statement application decisions need an explicit transaction.
+
+Share the locked file lifetime, queue and counters. Keep the Phase 8 Database, Rc frames, pins, dirty flags and page overlay private to the executing thread. A read worker opens an independent read-only file cursor, has no log publisher and never recovers. Only one writer may use the owner cursor. Rebuild directories and validate the committed header, catalog and indexes at every grant. This avoids invalidation races at the expense of startup work and per-reader memory.
+
+A single owner thread executing all queries would serialize reads. A shared pool would require pin, eviction and page-latch ordering throughout the engine. An ordinary RwLock lacks the explicit FIFO policy and timed acquisition we require. A queue mutex is held only while changing coordination state. Never perform database I/O or wait on application code with that mutex held.
+
+A timed-out request leaves the queue. Existing leases are never forcibly revoked. Abandonment drops private work before granting another lease. Failed or unwinding publication must fence the whole shared instance until all handles close and exclusive reopen runs recovery. No reader may cross installation or checkpointing. No MVCC, multiple writers or cross-process sessions.

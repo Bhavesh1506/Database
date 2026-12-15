@@ -4,6 +4,8 @@
 
 ## Ownership and failure model
 
+Phase 9 adds [shared sessions](concurrency.md) within one owning process. Recovery runs under exclusive ownership before the first lease. Individual reader workers cannot publish or replay logs. The transaction lifecycle below applies to the private Database used by an exclusive writer as well as the original single-session API.
+
 A Database is one serialized session. SQL Session is a short-lived adapter borrowing it. Windows denies a second write open through file sharing. Unix uses a cooperative exclusive file lock. Use a stable local pathname and one owner. Never hard-link, rename, replace, copy live files or modify sidecars. A backup requires a successful clean close. Do not exchange logs between copies with the same identity. Raw STRATADB files retain the original nontransactional API. The two APIs reject each other's formats.
 
 The protocol assumes atomic same-directory rename, successful file syncs that preserve data and size, stable directory entries and no unrelated corruption. Unix requests parent-directory sync after creation, publication and removal, and before replay. Windows uses file sync and same-directory rename without a portable directory barrier. The tested failure model is abrupt process termination and injected I/O errors. No OS crash, controller cache, hardware power-loss or physical sector guarantee is established. Initial database creation and offline migration can leave an incomplete new destination on failure. Keep the source.

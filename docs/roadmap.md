@@ -1,6 +1,6 @@
 # Roadmap
 
-Phases 0 through 8 are implemented. Later phases are proposals for review. Each requires its own scope decision, invariants, automated tests and documentation before advancing.
+Phases 0 through 9 are implemented. Later phases are proposals for review. Each requires its own scope decision, invariants, automated tests and documentation before advancing.
 
 | Phase | Scope | Verification goal |
 |---|---|---|
@@ -13,7 +13,7 @@ Phases 0 through 8 are implemented. Later phases are proposals for review. Each 
 | 6 • Implemented | [SQL execution and shell](sql.md) | SQLite comparisons, forced scans, index failures and [measurements](benchmarks/phase6.md) |
 | 7 • Implemented | [Transactions](adr/0007-transactions.md), commit, rollback and visibility | Staged writes, abort behavior and isolation model |
 | 8 • Implemented | [WAL](wal.md), redo recovery and checkpoints | Injected failures, committed replay, incomplete tails and replay twice |
-| 9 • Proposed | Concurrency and isolation testing | Contention, lock ordering, bounded waits and anomalies |
+| 9 • Implemented | [Concurrent sessions and database locks](concurrency.md) | Reader overlap, FIFO waits, rollback, file ownership, crash recovery and [scaling](benchmarks/phase9.md) |
 | 10 • Proposed | Query planning, profiling and performance evaluation | Equivalent results, repeatable release workloads and documented trade-offs |
 
-Phase 8 ends with serialized access. Decide the isolation model before allowing concurrent sessions to observe the same database.
+Phase 9 permits parallel readers and one exclusive writer. Review the measured cost of fresh worker initialization before deciding future optimization priorities.

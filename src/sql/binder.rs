@@ -245,6 +245,7 @@ pub fn bind(db: &Database, stmt: Statement) -> SqlResult<Plan> {
     let mut scope = Scope::default();
     Ok(match stmt {
         Statement::Begin => Plan::Begin,
+        Statement::BeginReadOnly => Plan::BeginReadOnly,
         Statement::Commit => Plan::Commit,
         Statement::Rollback => Plan::Rollback,
         Statement::Create(n, c) => {

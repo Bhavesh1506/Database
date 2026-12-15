@@ -13,6 +13,7 @@ pub enum TransactionState {
 pub(super) struct Manager {
     pub(super) start: Option<Snapshot>,
     nested: bool,
+    read_only: bool,
     blocked: bool,
     pub(super) id: u64,
     peak: usize,
@@ -77,7 +78,13 @@ impl Database {
             .checked_add(1)
             .ok_or(Error::Transaction("id exhausted"))?;
         self.tx.start = Some(self.snapshot());
+        self.tx.read_only = false;
         self.tx.peak = 0;
+        Ok(())
+    }
+    pub fn begin_read_only(&mut self) -> Result<()> {
+        self.begin()?;
+        self.tx.read_only = true;
         Ok(())
     }
     pub fn rollback(&mut self) -> Result<()> {
@@ -111,6 +118,9 @@ impl Database {
         work: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
     ) -> std::result::Result<T, E> {
         self.ready()?;
+        if self.tx.start.is_some() && self.tx.read_only {
+            return Err(Error::Transaction("read-only transaction").into());
+        }
         if self.tx.nested {
             return work(self);
         }
