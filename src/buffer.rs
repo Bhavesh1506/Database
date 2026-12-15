@@ -165,7 +165,7 @@ impl State {
             .iter()
             .position(|&x| x == f)
             .expect("resident frame has one LRU entry");
-        self.lru[pos..].rotate_left(1);
+        timed!("lru_rotate", self.lru[pos..].rotate_left(1));
         Rc::clone(&self.frames[f.0])
     }
 }
@@ -231,7 +231,7 @@ impl BufferPoolManager {
             s.stats.misses = s.stats.misses.saturating_add(1);
             let f = s.target()?;
             // Stage a validated image before touching the victim.
-            let page = s.disk.read(id)?;
+            let page = timed!("read_page", s.disk.read(id))?;
             s.stats.reads = s.stats.reads.saturating_add(1);
             if f.0 < s.frames.len() {
                 s.write_back(f)?;

@@ -8,6 +8,7 @@ use crate::{
 use std::{
     collections::VecDeque,
     path::Path,
+    sync::atomic::{AtomicUsize, Ordering},
     sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -38,6 +39,7 @@ struct State {
     blocked: bool,
 }
 struct Inner {
+    idle: AtomicUsize,
     owner: Owner,
     frames: usize,
     state: Mutex<State>,
@@ -50,6 +52,7 @@ impl Inner {
         self.state.lock().map_err(|_| FENCED)
     }
     fn acquire(self: &Arc<Self>, id: u64, mode: Mode, timeout: Duration) -> Result<Lease> {
+        span!("acquire");
         let start = Instant::now();
         let mut state = self.lock()?;
         state.queue.push_back((id, mode));
@@ -102,6 +105,7 @@ struct Lease {
 }
 impl Drop for Lease {
     fn drop(&mut self) {
+        span!("release");
         // Poisoned coordination stays inaccessible. Drop must still wake waiters.
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         state.blocked |= self.fence;
@@ -112,9 +116,23 @@ impl Drop for Lease {
         self.inner.changed.notify_all();
     }
 }
-// Rust drops fields in declaration order. Destroy frames and the worker file before unlocking.
+// The counter only limits retention. A slot conveys no authority to read pages.
+struct IdleSlot(Arc<Inner>);
+impl Drop for IdleSlot {
+    fn drop(&mut self) {
+        self.0.idle.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+struct CachedReader {
+    db: Database,
+    generation: u64,
+    _slot: IdleSlot,
+}
+// Non-cacheable workers drop their frames before unlocking.
 struct Work {
     db: Database,
+    generation: u64,
+    reusable: bool,
     lease: Lease,
 }
 impl Work {
@@ -148,6 +166,7 @@ impl SharedDatabase {
         // Recover and validate once before any worker can be created.
         drop(Database::load(disk, frames)?);
         Ok(Self(Arc::new(Inner {
+            idle: AtomicUsize::new(0),
             owner,
             frames,
             state: Mutex::default(),
@@ -170,6 +189,8 @@ impl SharedDatabase {
             last_wait: Duration::ZERO,
             contended: false,
             active: None,
+            cached: None,
+            reuses: 0,
         })
     }
     pub fn locks(&self) -> Result<LockStatus> {
@@ -197,8 +218,32 @@ pub struct SharedSession {
     last_wait: Duration,
     contended: bool,
     active: Option<Work>,
+    cached: Option<CachedReader>,
+    reuses: u64,
 }
 impl SharedSession {
+    pub fn reader_reuses(&self) -> u64 {
+        self.reuses
+    }
+    fn retain(&mut self, work: Work) {
+        if work.reusable
+            && work.lease.mode == Mode::ReadOnly
+            && work.db.transaction_state() == TransactionState::Idle
+            && self
+                .inner
+                .idle
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    (n < 8).then_some(n + 1)
+                })
+                .is_ok()
+        {
+            self.cached = Some(CachedReader {
+                db: work.db,
+                generation: work.generation,
+                _slot: IdleSlot(self.inner.clone()),
+            });
+        }
+    }
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -220,7 +265,9 @@ impl SharedSession {
     pub fn resident_page_bytes(&self) -> usize {
         self.active
             .as_ref()
-            .map_or(0, |work| work.db.resident_page_bytes())
+            .map(|work| work.db.resident_page_bytes())
+            .or_else(|| self.cached.as_ref().map(|c| c.db.resident_page_bytes()))
+            .unwrap_or(0)
     }
     fn worker(&mut self, mode: Mode) -> Result<Work> {
         let start = Instant::now();
@@ -228,13 +275,37 @@ impl SharedSession {
         self.last_wait = start.elapsed();
         let mut lease = grant?;
         self.contended = lease.contended;
-        let disk = self
-            .inner
-            .owner
-            .worker(mode == Mode::Write)
-            .inspect_err(|_| lease.fence = true)?;
+        let (disk, generation) = if let Some(cached) = self.cached.take()
+            && mode == Mode::ReadOnly
+        {
+            if let Some(replacement) = cached
+                .db
+                .reader_replacement(&self.inner.owner, cached.generation)
+                .inspect_err(|_| lease.fence = true)?
+            {
+                replacement
+            } else {
+                self.reuses = self.reuses.saturating_add(1);
+                return Ok(Work {
+                    db: cached.db,
+                    generation: cached.generation,
+                    reusable: true,
+                    lease,
+                });
+            }
+        } else {
+            self.inner
+                .owner
+                .worker(mode == Mode::Write)
+                .inspect_err(|_| lease.fence = true)?
+        };
         let db = Database::load(disk, self.inner.frames).inspect_err(|_| lease.fence = true)?;
-        Ok(Work { db, lease })
+        Ok(Work {
+            db,
+            lease,
+            generation,
+            reusable: mode == Mode::ReadOnly,
+        })
     }
     fn start(&mut self, mode: Mode) -> Result<()> {
         if self.active.is_some() {
@@ -264,7 +335,9 @@ impl SharedSession {
         if work.lease.mode == Mode::Write {
             work.publishing(Database::commit)
         } else {
-            work.db.commit()
+            work.db.commit()?;
+            self.retain(work);
+            Ok(())
         }
     }
     pub fn rollback(&mut self) -> Result<()> {
@@ -277,7 +350,7 @@ impl SharedSession {
         Ok(())
     }
     pub fn execute(&mut self, sql: &str) -> SqlResult<Output> {
-        let statement = sql::parse(sql)?;
+        let statement = timed!("parse", sql::parse(sql))?;
         let mode = match statement {
             Statement::Begin => {
                 self.begin()?;
@@ -306,6 +379,7 @@ impl SharedSession {
             } else {
                 run(&mut work.db)
             };
+            work.reusable &= result.is_ok();
             self.active = Some(work);
             result
         } else {
@@ -313,7 +387,9 @@ impl SharedSession {
             if mode == Mode::Write {
                 work.publishing(run)
             } else {
-                run(&mut work.db)
+                let output = run(&mut work.db)?;
+                self.retain(work);
+                Ok(output)
             }
         }
     }

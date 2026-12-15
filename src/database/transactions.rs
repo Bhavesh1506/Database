@@ -52,6 +52,7 @@ impl Database {
         self.tx.peak * crate::PAGE_SIZE
     }
     fn snapshot(&self) -> Snapshot {
+        span!("savepoint_copy");
         Snapshot {
             heaps: self.heaps.clone(),
             indexes: self.indexes.clone(),

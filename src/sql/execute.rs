@@ -53,8 +53,11 @@ fn join<'a>(mut outer: Stream<'a>, inner: Vec<Row>, on: &'a Scalar) -> Stream<'a
                 }
                 pos = 0;
             }
-            let mut row = current.clone();
-            row.extend_from_slice(&inner[pos]);
+            let row = timed!("join_copy", {
+                let mut row = current.clone();
+                row.extend_from_slice(&inner[pos]);
+                row
+            });
             pos += 1;
             match passes(Some(on), &row, &[]) {
                 Ok(true) => return Some(Ok(row)),
@@ -66,7 +69,11 @@ fn join<'a>(mut outer: Stream<'a>, inner: Vec<Row>, on: &'a Scalar) -> Stream<'a
 }
 
 fn select(db: &Database, q: &Query, heap: bool, explain: bool) -> SqlResult<Output> {
-    let path = physical::choose(db, q.source, q.filter.as_ref(), heap || !q.joins.is_empty());
+    let path = timed!(
+        "plan",
+        physical::choose(db, q.source, q.filter.as_ref(), heap || !q.joins.is_empty())
+    );
+    span!("select");
     if explain {
         return Ok(Output::result(
             vec!["logical".into(), "physical".into()],
@@ -151,6 +158,7 @@ fn select(db: &Database, q: &Query, heap: bool, explain: bool) -> SqlResult<Outp
         }
     }
     if !q.sort.is_empty() {
+        span!("sort");
         results.sort_by(|(a, _), (b, _)| {
             for ((x, y), (_, desc)) in a.iter().zip(b).zip(&q.sort) {
                 let ord = compare(x, y);

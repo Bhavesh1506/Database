@@ -1,4 +1,46 @@
 mod common;
+#[test]
+fn cached_reader_checks_generation_and_discards_stale_metadata() {
+    let (_t, owner) = setup();
+    let mut r = owner.session().unwrap();
+    let mut w = owner.session().unwrap();
+    let q = "select v from a where id=1";
+    assert_eq!(r.execute(q).unwrap().rows, [vec![Int(50)]]);
+    r.begin_read_only().unwrap();
+    assert_eq!(r.reader_reuses(), 1);
+    r.commit().unwrap();
+    w.begin().unwrap();
+    w.execute("delete from a").unwrap();
+    assert!(w.execute("insert into a values(1,3),(1,4)").is_err());
+    w.rollback().unwrap();
+    assert_eq!(r.execute(q).unwrap().rows, [vec![Int(50)]]);
+    assert_eq!(r.reader_reuses(), 2);
+    w.begin().unwrap();
+    w.execute("drop index ix").unwrap();
+    w.execute("create table b(k int)").unwrap();
+    w.execute("update a set v=73 where id=1").unwrap();
+    w.execute("create index other on a(v)").unwrap();
+    w.commit().unwrap();
+    assert_eq!(r.execute(q).unwrap().rows, [vec![Int(73)]]);
+    assert_eq!(r.reader_reuses(), 2);
+    assert!(r.execute("select * from b").unwrap().rows.is_empty());
+    assert!(
+        format!(
+            "{:?}",
+            r.execute("explain select id from a where v=73").unwrap()
+        )
+        .contains("IndexLookup")
+    );
+    r.begin_read_only().unwrap();
+    r.rollback().unwrap();
+    let n = r.reader_reuses();
+    r.execute(q).unwrap();
+    assert_eq!(r.reader_reuses(), n);
+    drop(r);
+    let mut new = owner.session().unwrap();
+    new.execute(q).unwrap();
+    assert_eq!(new.reader_reuses(), 0);
+}
 use common::Temp;
 use std::{
     sync::mpsc,

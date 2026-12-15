@@ -1,4 +1,16 @@
 use super::*;
+#[test]
+fn retention_is_bounded_and_released() {
+    let t = crate::common::Temp::new();
+    let db = SharedDatabase::create(&t.0, 1).unwrap();
+    let mut clients: Vec<_> = (0..12).map(|_| db.session().unwrap()).collect();
+    for s in &mut clients {
+        s.execute("select 1").unwrap();
+    }
+    assert_eq!(db.0.idle.load(Ordering::Relaxed), 8);
+    drop(clients);
+    assert_eq!(db.0.idle.load(Ordering::Relaxed), 0);
+}
 use std::{
     cell::RefCell,
     sync::mpsc::{self, Receiver, Sender},

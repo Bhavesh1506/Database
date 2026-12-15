@@ -1,5 +1,19 @@
 #![forbid(unsafe_code)]
 //! StrataDB relational storage, bounded buffer pool and disk pages.
+#[cfg(feature = "profile")]
+pub mod profile;
+macro_rules! span {
+    ($label:literal) => {
+        #[cfg(feature = "profile")]
+        let _timer = $crate::profile::Span($label, std::time::Instant::now());
+    };
+}
+macro_rules! timed {
+    ($label:literal,$body:expr) => {{
+        span!($label);
+        $body
+    }};
+}
 mod catalog;
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]

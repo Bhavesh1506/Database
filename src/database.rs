@@ -25,6 +25,13 @@ pub struct Database {
 }
 
 impl Database {
+    pub(crate) fn reader_replacement(
+        &self,
+        owner: &crate::disk::Owner,
+        generation: u64,
+    ) -> Result<Option<(DiskManager, u64)>> {
+        self.pool.disk(|disk| owner.replacement(disk, generation))
+    }
     pub fn upgrade_v1(
         source: impl AsRef<Path>,
         target: impl AsRef<Path>,
@@ -47,32 +54,36 @@ impl Database {
     }
 
     pub(crate) fn load(disk: DiskManager, frames: usize) -> Result<Self> {
-        let pool = BufferPoolManager::new(disk, frames)?;
+        let pool = timed!("pool_init", BufferPoolManager::new(disk, frames))?;
+        span!("bootstrap");
         let mut heaps: Vec<HeapTable> = Vec::new();
         let mut catalog = indexes::Bootstrap::default();
         // Only earlier descriptor pages can own a heap page. No links to follow.
-        for n in 1..=pool.page_count() {
-            let guard = pool.fetch(PageId(n))?;
-            let page = guard.read();
-            let meta = heap::metadata(&page)?;
-            if catalog.accept(&page, meta)? {
-                continue;
-            }
-            if meta.starts_with(b"TAB1") {
-                let table = Table::decode(meta)?;
-                if page.slots() != 1
-                    || table.id.0 != n
-                    || heaps.iter().any(|h| h.table.name == table.name)
-                {
-                    return Err(Error::Corrupt("invalid or duplicate table descriptor"));
+        {
+            span!("catalog");
+            for n in 1..=pool.page_count() {
+                let guard = pool.fetch(PageId(n))?;
+                let page = guard.read();
+                let meta = heap::metadata(&page)?;
+                if catalog.accept(&page, meta)? {
+                    continue;
                 }
-                heaps.push(HeapTable::new(table));
-            } else {
-                let (id, _) = heap::owner(&page)?;
-                let i = heaps
-                    .binary_search_by_key(&id.0, |h| h.table.id.0)
-                    .map_err(|_| Error::Corrupt("missing table descriptor"))?;
-                heaps[i].attach(&page)?;
+                if meta.starts_with(b"TAB1") {
+                    let table = Table::decode(meta)?;
+                    if page.slots() != 1
+                        || table.id.0 != n
+                        || heaps.iter().any(|h| h.table.name == table.name)
+                    {
+                        return Err(Error::Corrupt("invalid or duplicate table descriptor"));
+                    }
+                    heaps.push(HeapTable::new(table));
+                } else {
+                    let (id, _) = heap::owner(&page)?;
+                    let i = heaps
+                        .binary_search_by_key(&id.0, |h| h.table.id.0)
+                        .map_err(|_| Error::Corrupt("missing table descriptor"))?;
+                    heaps[i].attach(&page)?;
+                }
             }
         }
         let mut db = Self {

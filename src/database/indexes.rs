@@ -52,7 +52,7 @@ impl Bootstrap {
                 .remove(&id)
                 .ok_or(Error::Corrupt("missing index pages"))?;
             db.indexes.push(tree);
-            db.verify_index(id)?;
+            timed!("verify_index", db.verify_index(id))?;
         }
         if !self.pages.is_empty() {
             return Err(Error::Corrupt("unowned index pages"));

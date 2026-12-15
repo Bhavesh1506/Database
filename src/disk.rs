@@ -26,7 +26,34 @@ impl Owner {
             log: disk.log.clone().ok_or(Error::WrongFormat)?,
         })
     }
-    pub(crate) fn worker(&self, writer: bool) -> Result<DiskManager> {
+    pub(crate) fn replacement(
+        &self,
+        disk: &mut DiskManager,
+        generation: u64,
+    ) -> Result<Option<(DiskManager, u64)>> {
+        span!("recheck");
+        let (current, count) = self.log.attach(&mut disk.file)?;
+        if current.generation < generation
+            || (current.generation == generation && count != disk.count)
+        {
+            return Err(Error::RecoveryRequired(
+                "committed generation or page count regressed",
+            ));
+        }
+        if current.generation == generation {
+            return Ok(None);
+        }
+        // Transfer this reader's cursor to a completely fresh pool. The stale worker
+        // is destroyed before the new cursor is used, and cannot publish or flush.
+        Ok(Some(Self::attached(
+            disk.file.try_clone()?,
+            current,
+            count,
+            false,
+        )))
+    }
+    pub(crate) fn worker(&self, writer: bool) -> Result<(DiskManager, u64)> {
+        span!("attach");
         // try_clone shares the seek position. Only the exclusive writer can use it.
         let mut file = if writer {
             self.file.try_clone()?
@@ -34,18 +61,25 @@ impl Owner {
             File::open(&self.path)?
         };
         let (log, count) = self.log.attach(&mut file)?;
-        Ok(DiskManager {
-            file,
-            count,
-            kind: FileKind::Relational,
-            log: writer.then_some(log),
-            wal_bytes: 0,
-            stage: Stage {
+        Ok(Self::attached(file, log, count, writer))
+    }
+    fn attached(file: File, log: wal::Log, count: u32, writer: bool) -> (DiskManager, u64) {
+        let generation = log.generation;
+        (
+            DiskManager {
+                file,
                 count,
-                ..Default::default()
+                kind: FileKind::Relational,
+                log: writer.then_some(log),
+                wal_bytes: 0,
+                stage: Stage {
+                    count,
+                    ..Default::default()
+                },
+                limit: MAX_PAGES,
             },
-            limit: MAX_PAGES,
-        })
+            generation,
+        )
     }
 }
 /// One caller owns the database and coordinates all page copies.
@@ -180,7 +214,7 @@ impl DiskManager {
         self.seek_page(id)?;
         let mut b = [0; PAGE_SIZE];
         self.file.read_exact(&mut b)?;
-        SlottedPage::decode(id, b)
+        timed!("page_decode", SlottedPage::decode(id, b))
     }
     pub fn write(&mut self, page: &SlottedPage) -> Result<()> {
         self.seek_page(page.id())?;
@@ -201,7 +235,10 @@ impl DiskManager {
         if self.stage.images.len() >= self.limit && !self.stage.images.contains_key(&page.id()) {
             return Err(Error::Transaction("page staging limit exceeded"));
         }
-        self.stage.images.insert(page.id(), Rc::new(page.encoded()));
+        timed!(
+            "stage_image",
+            self.stage.images.insert(page.id(), Rc::new(page.encoded()))
+        );
         Ok(())
     }
     pub(crate) fn publish(&mut self, id: u64) -> Result<()> {

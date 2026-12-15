@@ -39,7 +39,7 @@ impl<'a> Session<'a> {
         self.execute_statement(parse(sql)?)
     }
     pub(crate) fn execute_statement(&mut self, statement: Statement) -> SqlResult<Output> {
-        let plan = bind(self.db, statement)?;
+        let plan = timed!("bind", bind(self.db, statement))?;
         match plan {
             Plan::Select(..)
             | Plan::Begin

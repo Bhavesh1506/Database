@@ -190,6 +190,10 @@ fn failed_publication_fences_queued_readers() {
         drop(setup(&t.0));
         let db = SharedDatabase::open(&t.0, 1).unwrap();
         let mut writer = db.session().unwrap();
+        let mut cached = db.session().unwrap();
+        cached.execute("select balance from accounts").unwrap();
+        cached.execute("select balance from accounts").unwrap();
+        assert_eq!(cached.reader_reuses(), 1);
         writer.begin().unwrap();
         writer
             .execute("update accounts set balance=17 where id=1")
@@ -216,6 +220,11 @@ fn failed_publication_fences_queued_readers() {
         assert!(db.locks().unwrap().blocked);
         assert!(db.session().is_err());
         assert!(writer.begin().is_err());
+        assert!(matches!(
+            cached.begin_read_only(),
+            Err(Error::RecoveryRequired(_))
+        ));
+        drop(cached);
         drop(writer);
         drop(db);
         let db = SharedDatabase::open(&t.0, 1).unwrap();

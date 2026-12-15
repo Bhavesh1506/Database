@@ -190,7 +190,7 @@ impl Log {
             if self.path.try_exists()? {
                 return Err(BAD);
             }
-            let bytes = self.encode(old, stage, id)?;
+            let bytes = timed!("wal_encode", self.encode(old, stage, id))?;
             let pending = self.pending();
             boundary("create")?;
             let mut w = File::create_new(&pending)?;
@@ -199,7 +199,7 @@ impl Log {
             write(&mut w, &bytes[HEADER_LEN..end], "image")?;
             write(&mut w, &bytes[end..], "commit")?;
             boundary("wal_sync")?;
-            w.sync_all()?;
+            timed!("wal_sync", w.sync_all())?;
             drop(w);
             boundary("rename")?;
             outcome = "uncertain publication";
@@ -238,7 +238,7 @@ impl Log {
         file.seek(SeekFrom::Start(36))?;
         file.write_all(&h[36..44])?;
         boundary("db_sync")?;
-        file.sync_all()?;
+        timed!("db_sync", file.sync_all())?;
         boundary("checkpoint")?;
         fs::remove_file(&self.path)?;
         boundary("removed")?;
