@@ -1,9 +1,11 @@
-# Architecture at Phase 6
+# Architecture at Phase 8
 
 One library crate serves the direct disk, buffered and relational demos. The public API is re-exported by [lib.rs](../src/lib.rs). Private modules separate responsibilities.
 
 | Module | Owns |
 |---|---|
+| [transactions](../src/database/transactions.rs) | Session lifecycle, statement savepoints and rollback |
+| [WAL](../src/disk/wal.rs) | Database identity, publication, replay and checkpoint |
 | [database/indexes](../src/database/indexes.rs) | Catalog reconstruction, uniqueness checks, maintenance, row resolution and index lifecycle |
 | [index](../src/index/mod.rs) | Versioned keys, branch and leaf records, [edits](../src/index/edit.rs), [cursor](../src/index/scan.rs) and [validation](../src/index/check.rs) |
 | [database](../src/database.rs) | Database API, bootstrap, table lookup, manager lifetime |
@@ -28,16 +30,16 @@ Database owns one buffer pool and the reconstructed catalog of HeapTable objects
 | get(table, id) | Returns an owned row or None for a deleted, absent or stale slot. |
 | update(table, id, values), delete(table, id) | Return true for a change and false for a stale or missing row. Update keeps its ID and may fail with Full. |
 | scan(table) | Returns an iterator of Result pairs containing a RowId and an owned Row. It decodes one page at a time, releases its guard before yielding and stops after the first error. |
-| flush(), sync(), close() | Write dirty pages, flush plus OS sync, or sync and consume the handle respectively. |
+| flush(), sync(), close() | Stage dirty pages, synchronize committed storage, or roll back active work and close. |
 | stats(), page_count() | Buffer counters including bootstrap and data page count including descriptor pages. |
 
 Row IDs are file-local. The supplied table, ID owner and page directory must agree. Slot zero and generation zero are invalid. Only a matching generation is live. The API cannot recognize an ID copied from a different database that happens to match all fields. A scan borrows the database immutably so concurrent edits through that handle cannot occur. Even two interleaved scans can share one frame. Catalog and directory memory scale with schema and page counts. Scan output buffering is bounded by one decoded page per iterator.
 
 ## Errors and persistence
 
-Validation happens before allocating a new page or overwriting a record. New pages are fully populated in memory before append. A descriptor or heap directory entry is published in memory after allocation succeeds. A rejected insertion on an existing page may leave a skipped generation, which cannot make an old ID live. Same-length replacement edits the existing bytes. A failed resize leaves the original page unchanged. Deletion clears a slot and its payload and updates the space estimate. Table pages are never returned to the file.
+Validation happens before allocating a new page or overwriting a record. New pages are fully populated in memory before staging. A descriptor or heap directory entry is published in memory after allocation succeeds. A rejected insertion restores the previous generation. Same-length replacement edits the existing bytes. A failed direct resize leaves the original page unchanged. SQL can relocate a growing tuple within its statement savepoint. Deletion clears a slot and its payload and updates the space estimate. Table pages are never returned to the file.
 
-Database operations can cause eviction and write older changes. Successful return can leave dirty pages in memory. Use sync before close if you need to retain the handle on error. A failed explicit write-back keeps the affected cached page dirty. A failed sync does not undo file writes. Close consumes the handle even on failure and the pool attempts a best-effort flush on drop. File creation or an append interrupted during the page or header write can leave an incomplete file, an uncounted trailing block or corrupt metadata. Stop using the file after a real I/O failure and inspect a copy. Opening rejects inconsistent lengths or invalid pages. No automatic truncation, transaction rollback or crash repair is attempted.
+All relational mutations, including direct Rust calls, use the [transaction protocol](wal.md). BEGIN saves the catalog. Each statement stages its allocation count and encoded pages below the buffer pool. Eviction and Drop cannot publish them. A failed statement restores its snapshot and invalidates frames. Autocommit wraps individual mutations. COMMIT writes and synchronizes a private log, publishes it, installs the committed images, synchronizes the database and checkpoints. Open performs redo before catalog validation. See [the failure model](adr/0008-wal.md).
 
 ## Storage foundation
 
@@ -68,9 +70,7 @@ Each tree needs memory for its page ownership set. Traversal uses bounded decode
 
 ### Failure boundary
 
-An unpublished build uses a reserved descriptor. If validation detects duplicate keys or excessive key length, the implementation retires temporary nodes. A reservation can remain. Rebuild publishes a replacement root before reclaiming the old pages. None of these writes are grouped into an atomic commit. In particular, replacing a root, freeing a node, updating multiple indexes and changing a heap plus an index can stop partway through.
-
-After a maintenance error following a heap change, or an incomplete rebuild or retirement, the current handle blocks further mutations and indexed queries with IndexUnavailable. The heap remains inspectable. A failed explicit sync can still leave unwritten pages. Stop writing and inspect a copy. Dropping the pool can flush partial work. A new open rejects detectable index/heap mismatches, unreachable pages and malformed trees. Rebuild works on an open, valid database and is not an offline repair facility. There is no rollback, crash consistency guarantee or WAL.
+Index creation, retirement, rebuild, root changes, heap edits and catalog writes share the transaction overlay. A statement error restores the previous ownership sets and allocation state, including failed build reservations. A publication error blocks the handle until reopen. Recovery cannot reconstruct lost logs or repair arbitrary pre-existing corruption.
 
 ## SQL query pipeline
 
@@ -85,6 +85,6 @@ See the [frontend decision](adr/0005-sql-frontend.md), [execution decision](adr/
 
 ## Planned boundaries
 
-Transactions and recovery require new visibility and write-ordering rules. They remain unimplemented.
+One Database owns the transaction. Concurrent readers, concurrent writers and MVCC remain out of scope.
 
 See [ADR 0001](adr/0001-pages.md) for the unchanged disk format decision. Keep future compatibility decisions in new ADRs.

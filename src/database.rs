@@ -25,6 +25,18 @@ pub struct Database {
 }
 
 impl Database {
+    pub fn upgrade_v1(
+        source: impl AsRef<Path>,
+        target: impl AsRef<Path>,
+        frames: usize,
+    ) -> Result<Self> {
+        BufferPoolManager::check_capacity(frames)?;
+        DiskManager::upgrade(source.as_ref(), target.as_ref())?;
+        Self::open(target, frames)
+    }
+    pub fn last_wal_bytes(&self) -> u64 {
+        self.pool.disk(|d| d.wal_bytes)
+    }
     pub fn create(path: impl AsRef<Path>, frames: usize) -> Result<Self> {
         BufferPoolManager::check_capacity(frames)?;
         let disk = DiskManager::create_kind(path, FileKind::Relational)?;
@@ -72,6 +84,7 @@ impl Database {
             poisoned: false,
         };
         catalog.load(&mut db)?;
+        db.tx.id = db.pool.disk(|d| d.generation());
         Ok(db)
     }
 

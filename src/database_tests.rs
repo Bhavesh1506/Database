@@ -19,12 +19,10 @@ fn sql_propagates_storage_failure_and_blocks_stale_index_reads() {
         db.execute_sql(sql).unwrap();
     }
     db.sync().unwrap();
-    let mut disk = DiskManager::open_kind(&t.0, FileKind::Relational).unwrap();
-    disk.use_read_only_handle(&t.0).unwrap();
-    db.pool.replace_test_disk(disk);
+    db.pool.disk(|d| d.use_read_only_handle(&t.0)).unwrap();
     assert!(matches!(
         db.execute_sql("update a set v=2 where v=1"),
-        Err(SqlError::Storage(Error::Io(_)))
+        Err(SqlError::Storage(Error::CommitFailed { .. }))
     ));
     assert!(matches!(
         db.execute_sql("select * from a where v=1"),
@@ -34,10 +32,10 @@ fn sql_propagates_storage_failure_and_blocks_stale_index_reads() {
     let mut reopened = Database::open(&t.0, 1).unwrap();
     assert_eq!(
         reopened
-            .execute_sql("select * from a where v=1")
+            .execute_sql("select * from a where v=2")
             .unwrap()
             .rows,
-        [vec![Int(1)]]
+        [vec![Int(2)]]
     );
 }
 
@@ -49,11 +47,12 @@ fn failed_index_publication_blocks_queries_until_reopen() {
     let id = db.insert(a, &[Int(10)]).unwrap();
     let ix = db.create_index(a, "by_v", "v", false).unwrap();
     db.sync().unwrap();
-    let mut disk = DiskManager::open_kind(&t.0, FileKind::Relational).unwrap();
-    disk.use_read_only_handle(&t.0).unwrap();
-    db.pool.replace_test_disk(disk);
+    db.pool.disk(|d| d.use_read_only_handle(&t.0)).unwrap();
     // The read-only main file rejects publication of the staged update.
-    assert!(matches!(db.update(a, id, &[Int(20)]), Err(Error::Io(_))));
+    assert!(matches!(
+        db.update(a, id, &[Int(20)]),
+        Err(Error::CommitFailed { .. })
+    ));
     assert!(matches!(
         db.index_lookup(ix, &Int(10)),
         Err(Error::RecoveryRequired(_))
@@ -66,7 +65,7 @@ fn failed_index_publication_blocks_queries_until_reopen() {
     drop(db);
     let db = Database::open(&t.0, 1).unwrap();
     db.verify_index(ix).unwrap();
-    assert_eq!(db.get(a, id).unwrap(), Some(vec![Int(10)]));
+    assert_eq!(db.get(a, id).unwrap(), Some(vec![Int(20)]));
 }
 
 #[test]
@@ -80,7 +79,10 @@ fn rejected_catalog_append_and_writeback_leave_heap_usable() {
     let mut disk = DiskManager::open_kind(&t.0, FileKind::Relational).unwrap();
     disk.use_read_only_handle(&t.0).unwrap();
     let mut db = Database::load(disk, 1).unwrap();
-    assert!(matches!(db.create_table("b", schema()), Err(Error::Io(_))));
+    assert!(matches!(
+        db.create_table("b", schema()),
+        Err(Error::CommitFailed { .. })
+    ));
     assert_eq!(db.tables().count(), 1);
     assert_eq!(db.page_count(), 2);
     assert!(matches!(
@@ -93,7 +95,7 @@ fn rejected_catalog_append_and_writeback_leave_heap_usable() {
     let mut db = Database::open(&t.0, 1).unwrap();
     assert_eq!(db.get(a, id).unwrap(), Some(vec![Int(10)]));
     db.update(a, id, &[Int(20)]).unwrap();
-    let b = db.create_table("b", schema()).unwrap();
+    let b = db.table_named("b").unwrap().id;
     assert_eq!(b, TableId(3));
     db.close().unwrap();
     let db = Database::open(&t.0, 1).unwrap();
@@ -112,9 +114,7 @@ fn scan_reports_one_io_error_and_releases_frame() {
     db.sync().unwrap();
     // A shorter file behind the same allocation count forces a short read.
     std::fs::write(&other.0, []).unwrap();
-    let mut disk = DiskManager::open_kind(&t.0, FileKind::Relational).unwrap();
-    disk.use_read_only_handle(&other.0).unwrap();
-    db.pool.replace_test_disk(disk);
+    db.pool.disk(|d| d.use_read_only_handle(&other.0)).unwrap();
     let mut scan = db.scan(a).unwrap();
     assert!(matches!(scan.next(), Some(Err(Error::Io(_)))));
     assert!(scan.next().is_none());

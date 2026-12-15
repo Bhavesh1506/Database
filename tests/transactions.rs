@@ -1,5 +1,48 @@
 mod common;
 #[test]
+fn relocation_and_tree_changes_undo() {
+    let t = common::Temp::new();
+    let mut db = Database::create(&t.0, 1).unwrap();
+    for q in [
+        "create table a(k int,v text)",
+        "create unique index ix on a(k)",
+        "insert into a values (1,'x'),(2,'y')",
+    ] {
+        db.execute_sql(q).unwrap();
+    }
+    let table = db.table_named("a").unwrap().id;
+    let ix = db.index_named("ix").unwrap().id;
+    let first = db.scan(table).unwrap().next().unwrap().unwrap().0;
+    db.begin().unwrap();
+    let values = (3..500)
+        .map(|i| format!("({i},'abc')"))
+        .collect::<Vec<_>>()
+        .join(",");
+    db.execute_sql(&format!("insert into a values{values}"))
+        .unwrap();
+    db.commit().unwrap();
+    let count = db.page_count();
+    assert!(db.validate_index(ix).unwrap().height > 1);
+    db.begin().unwrap();
+    db.execute_sql(&format!("update a set v='{}' where k=1", "w".repeat(3500)))
+        .unwrap();
+    assert!(db.get(table, first).unwrap().is_none());
+    db.verify_index(ix).unwrap();
+    db.execute_sql("delete from a where k>1").unwrap();
+    assert_eq!(db.validate_index(ix).unwrap().height, 1);
+    db.rebuild_index(ix).unwrap();
+    db.rollback().unwrap();
+    assert_eq!(db.page_count(), count);
+    assert_eq!(db.get(table, first).unwrap().unwrap()[0], Int(1));
+    db.verify_index(ix).unwrap();
+    assert_eq!(db.validate_index(ix).unwrap().entries, 499);
+    db.begin().unwrap();
+    db.execute_sql("delete from a").unwrap();
+    drop(db);
+    let db = Database::open(&t.0, 1).unwrap();
+    assert_eq!(db.validate_index(ix).unwrap().entries, 499);
+}
+#[test]
 fn limit_and_repeated_transactions() {
     let t = common::Temp::new();
     let mut db = Database::create(&t.0, 1).unwrap();

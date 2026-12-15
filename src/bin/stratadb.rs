@@ -80,7 +80,9 @@ fn meta(db: &Database, cmd: &str) -> Result<bool> {
     match cmd {
         ".exit" => return Ok(false),
         ".help" => {
-            println!("End SQL with ;   .tables   .schema   .indexes   .stats   .sync   .exit")
+            println!(
+                "End SQL with ;   .tables   .schema   .indexes   .stats   .sync   .exit\nBEGIN / COMMIT / ROLLBACK. Exit rolls back active work."
+            )
         }
         ".tables" => {
             for t in db.tables() {
@@ -130,7 +132,10 @@ fn meta(db: &Database, cmd: &str) -> Result<bool> {
         ),
         ".sync" => {
             db.sync()?;
-            println!("Synchronized");
+            println!(
+                "Synchronized committed storage. {:?}",
+                db.transaction_state()
+            );
         }
         _ => return Err(format!("unknown command {cmd}").into()),
     }

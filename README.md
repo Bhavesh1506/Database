@@ -1,6 +1,6 @@
 # StrataDB
 
-An educational embedded database in Rust 2024. Phases 0 through 6 cover disk pages, a bounded buffer pool, typed heap tables, a persistent catalog, single-column B+ trees and a SQL query engine. The engine uses only the standard library.
+An educational embedded database in Rust 2024. Phases 0 through 8 cover disk pages, a bounded buffer pool, typed heap tables, a persistent catalog, single-column B+ trees a SQL query engine and serialized transactions with redo recovery. The engine uses only the standard library.
 
 ## Try SQL
 
@@ -11,7 +11,17 @@ cargo run --bin stratadb -- school.strata examples/school.sql
 cargo run --bin stratadb -- school.strata
 ```
 
-Try `EXPLAIN SELECT name FROM students WHERE score >= 90;` and `.help`. See the [SQL reference and verification](docs/sql.md), [query walkthrough](docs/learning.md) and [release measurements](docs/benchmarks/phase6.md). Statements can partially apply on error.
+Try `EXPLAIN SELECT name FROM students WHERE score >= 90;` and `.help`. See the [SQL reference and verification](docs/sql.md), [query walkthrough](docs/learning.md) and [release measurements](docs/benchmarks/phase6.md). Failed statements restore their savepoint. See the [transaction contract and v1 migration](docs/wal.md) before opening older files.
+
+## Try transactions
+
+```sh
+cargo build --bin stratadb
+python examples/bank.py
+python tests/sqlite_diff.py
+```
+
+The [bank script](examples/bank.sql) transfers funds and rolls back an indexed edit. The driver checks a rejected multi-row insert and reopens the file, then runs process-exit tests. Python is only needed for these drivers. See [Phase 8 measurements](docs/benchmarks/phase8.md).
 
 ## Storage demos
 
@@ -36,4 +46,4 @@ The buffer demo uses one frame to show duplicate pins, a dirty eviction and a re
 
 Read the [Rust walkthrough](docs/learning.md), [architecture](docs/architecture.md), [format](docs/format.md), [decision record](docs/adr/0001-pages.md) and [roadmap](docs/roadmap.md). See [AGENTS.md](AGENTS.md) for the full quality checks. CI runs on Windows and Linux.
 
-Use one owner per file. There are no transactions, concurrent access guarantees or crash recovery. Use disposable data.
+Use one owner per file. Keep sidecars with their database. There is no MVCC or verified power-loss guarantee. Use disposable data.

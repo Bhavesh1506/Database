@@ -202,7 +202,15 @@ fn modify(
     let mut n = 0;
     for (id, new) in targets {
         let changed = if let Some(row) = new {
-            db.update(t, id, &row)?
+            match db.update(t, id, &row) {
+                // A growing tuple can move because SQL has no exposed physical row ID.
+                // Both operations share the outer statement savepoint.
+                Err(crate::Error::Full) if db.delete(t, id)? => {
+                    db.insert(t, &row)?;
+                    true
+                }
+                result => result?,
+            }
         } else {
             db.delete(t, id)?
         };

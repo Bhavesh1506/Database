@@ -1,4 +1,4 @@
-# SQL reference • Phases 5 and 6
+# SQL reference • Phase 8
 
 ## Running the shell
 
@@ -58,10 +58,22 @@ fn compare(db: &mut Database) -> SqlResult<()> {
 
 Pass one statement with an optional final semicolon. Output carries column names and owned rows for queries, or an affected count for writes. Syntax errors report a zero-based byte position in the statement. Binding errors cover names and types. Execution errors include checked arithmetic and materialization limits. Storage errors retain the original engine error.
 
-**Writes can partially succeed.** Earlier rows can remain changed when a later uniqueness check or I/O operation fails. Do not retry blindly. After index maintenance fails, the handle can block indexed reads and writes. See [failure handling](architecture.md) before proceeding. Sync does not provide atomicity, isolation or recovery.
+## Transactions
+
+```sql
+BEGIN TRANSACTION;
+UPDATE accounts SET balance = balance - 10 WHERE id = 1;
+UPDATE accounts SET balance = balance + 10 WHERE id = 2;
+COMMIT;
+BEGIN;
+DELETE FROM accounts;
+ROLLBACK;
+```
+
+BEGIN and BEGIN TRANSACTION are equivalent. Nested BEGIN and idle COMMIT or ROLLBACK fail. DDL and DML autocommit outside explicit transactions. Each failed statement restores its own changes and leaves the transaction usable. Uncommitted reads on this handle include prior successful statements. A SQL UPDATE may relocate a growing row. The shell shows state with `.stats`. Sync never commits. Exit or EOF rolls active work back. Each successful write commit checkpoints automatically. Publication errors block access until reopen and can indicate committed or uncertain outcomes. See the [contract](wal.md) before retrying.
 
 ## Limits and verification
 
-Inputs have [parser limits](adr/0005-sql-frontend.md). Queries allow eight joins, 1,024 projected fields and 32 expressions each for grouping and ordering. [Materialization budgets](adr/0006-query-execution.md) limit large results. No disk spill, outer joins, DISTINCT, subqueries, CTEs, windows, views, triggers, transaction commands, floating types or general-purpose functions.
+Inputs have [parser limits](adr/0005-sql-frontend.md). Queries allow eight joins, 1,024 projected fields and 32 expressions each for grouping and ordering. [Materialization budgets](adr/0006-query-execution.md) limit large results. No disk spill, outer joins, DISTINCT, subqueries, CTEs, windows, views, triggers, floating types or general-purpose functions.
 
-Run `cargo build --bin stratadb` then `python tests/sqlite_diff.py` with Python 3 and its sqlite3 module. The [external oracle](../tests/sqlite_diff.py) compares ordered results, NULLs, aggregates, joins and mutations, restarting the shell after statement 500. SQLite 3.50.4 matched 756 statements each for seeds 7943 and 20261213 on Windows. An initial temporary-directory permission failure was resolved by using target for test data. No result mismatches remained. Exact AVG, strict types and error behavior are tested separately in [Rust](../tests/sql.rs). SQLite is absent from the engine.
+Run `cargo build --bin stratadb` then `python tests/sqlite_diff.py` with Python 3 and its sqlite3 module. The [external oracle](../tests/sqlite_diff.py) compares ordered results, NULLs, aggregates, joins and mutations and explicit transactions, restarting the shell after statement 500. SQLite 3.50.4 matched 896 statements each for seeds 7943 and 20261213 on Windows. An initial temporary-directory permission failure was resolved by using target for test data. No result mismatches remained. Exact AVG, strict types and error behavior are tested separately in [Rust](../tests/sql.rs). SQLite is absent from the engine.

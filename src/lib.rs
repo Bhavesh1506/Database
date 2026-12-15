@@ -35,6 +35,10 @@ pub struct RecordId {
 #[derive(Debug)]
 pub enum Error {
     Transaction(&'static str),
+    CommitFailed {
+        outcome: &'static str,
+        cause: Box<Error>,
+    },
     RecoveryRequired(&'static str),
     Io(std::io::Error),
     Corrupt(&'static str),
@@ -69,6 +73,9 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Transaction(s) => write!(f, "transaction: {s}"),
+            Self::CommitFailed { outcome, cause } => {
+                write!(f, "{outcome}, reopen required: {cause}")
+            }
             Self::RecoveryRequired(s) => write!(f, "reopen for recovery: {s}"),
             Self::KeyTooLarge => f.write_str("indexed text exceeds 384 UTF-8 bytes"),
             Self::UnknownIndex => f.write_str("unknown index"),

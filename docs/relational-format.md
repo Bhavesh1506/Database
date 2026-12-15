@@ -1,10 +1,10 @@
-# Relational format v1
+# Relational format v2
 
 All offsets are zero-based in bytes. Integers are little-endian, unsigned except for signed row integers. Sortable index keys have a separate [versioned encoding](index-format.md). Strings are exact UTF-8 bytes. A record must end immediately after the last specified field.
 
 ## File and bootstrap
 
-Block 0 follows [the raw layout](format.md) with magic `STRATARE` at bytes 0–7, version 1 at 8, page size 4096 at 10, data page count N at 12, the same checksum at 16 and zeros from 20 onward. Database opens this file kind. DiskManager's public raw API still requires `STRATADB` version 1. Both reject the other kind. No implicit upgrade or conversion exists.
+Block 0 uses [relational header v2](wal.md) with a database identity and transaction generation. Phase 6 used v1 with zeros after byte 19. Use Database::upgrade_v1 to make a new v2 copy. The [raw layout](format.md) retains STRATADB version 1. Both APIs reject the other kind.
 
 Data blocks retain the complete SLOT v1 header, checksum, directory and compaction rules. Bootstrap examines exactly pages 1 through N in ascending order through the buffer pool. Each must have a live slot 0. Its first four bytes identify a table descriptor, heap page, or [index record](index-format.md). The empty database has N = 0.
 

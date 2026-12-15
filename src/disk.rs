@@ -7,11 +7,18 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(test)]
+mod crash;
+#[cfg(test)]
+mod measure;
+mod wal;
 /// One caller owns the database and coordinates all page copies.
 pub struct DiskManager {
     pub(crate) stage: Stage,
     pub(crate) limit: usize,
     file: File,
+    log: Option<wal::Log>,
+    pub(crate) wal_bytes: u64,
     count: u32,
     kind: FileKind,
 }
@@ -39,13 +46,17 @@ impl DiskManager {
         Self::create_kind(path, FileKind::Raw)
     }
     pub(crate) fn create_kind(path: impl AsRef<Path>, kind: FileKind) -> Result<Self> {
-        let mut file = File::options()
-            .create_new(true)
-            .read(true)
-            .write(true)
-            .open(path)?;
-        file.write_all(&metadata(0, kind))?;
+        let path = path.as_ref();
+        let mut file = wal::handle(path, kind, true)?;
+        let log = if matches!(kind, FileKind::Relational) {
+            Some(wal::Log::create(path, &mut file)?)
+        } else {
+            file.write_all(&metadata(0, kind))?;
+            None
+        };
         Ok(Self {
+            log,
+            wal_bytes: 0,
             stage: Stage::default(),
             limit: MAX_PAGES,
             file,
@@ -59,14 +70,22 @@ impl DiskManager {
         Self::open_kind(path, FileKind::Raw)
     }
     pub(crate) fn open_kind(path: impl AsRef<Path>, kind: FileKind) -> Result<Self> {
-        let mut file = File::options().read(true).write(true).open(path)?;
-        let mut b = [0; PAGE_SIZE];
-        file.read_exact(&mut b)?;
-        let count = parse_metadata(&b, kind)?;
+        let path = path.as_ref();
+        let mut file = wal::handle(path, kind, false)?;
+        let (log, count) = if matches!(kind, FileKind::Relational) {
+            let (log, count) = wal::Log::recover(path, &mut file)?;
+            (Some(log), count)
+        } else {
+            let mut b = [0; PAGE_SIZE];
+            file.read_exact(&mut b)?;
+            (None, parse_metadata(&b, kind)?)
+        };
         if file.metadata()?.len() != offset(PageId(count)) + PAGE_SIZE as u64 {
             return Err(Error::Corrupt("file length disagrees with page count"));
         }
         Ok(Self {
+            log,
+            wal_bytes: 0,
             file,
             count,
             kind,
@@ -144,20 +163,21 @@ impl DiskManager {
         self.stage.images.insert(page.id(), Rc::new(page.encoded()));
         Ok(())
     }
-    pub(crate) fn publish(&mut self, _id: u64) -> Result<()> {
+    pub(crate) fn publish(&mut self, id: u64) -> Result<()> {
+        self.wal_bytes = 0;
         if self.stage.images.is_empty() {
             return Ok(());
         }
-        for (&id, b) in &self.stage.images {
-            self.file.seek(SeekFrom::Start(offset(id)))?;
-            self.file.write_all(&b[..])?;
-        }
-        self.file.rewind()?;
-        self.file
-            .write_all(&metadata(self.stage.count, self.kind))?;
-        self.sync()?;
+        let log = self.log.as_mut().ok_or(Error::WrongFormat)?;
+        self.wal_bytes = log.commit(&mut self.file, self.count, &self.stage, id)?;
         self.count = self.stage.count;
         self.stage.images.clear();
         Ok(())
+    }
+    pub(crate) fn generation(&self) -> u64 {
+        self.log.as_ref().map_or(0, |log| log.generation)
+    }
+    pub(crate) fn upgrade(source: &Path, target: &Path) -> Result<()> {
+        wal::upgrade(source, target)
     }
 }

@@ -1,2 +1,4 @@
 /target/
 *.strata
+*.strata.wal
+*.strata.wal.*.pending

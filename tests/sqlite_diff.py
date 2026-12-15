@@ -27,7 +27,7 @@ def field(value):
 
 def run(seed):
     rng = random.Random(seed)
-    oracle = sqlite3.connect(":memory:")
+    oracle = sqlite3.connect(":memory:", isolation_level=None)
     queries = [
         "CREATE TABLE data(id INTEGER NOT NULL, k INTEGER, label TEXT)",
         "CREATE TABLE tags(k INTEGER, title TEXT)",
@@ -56,6 +56,17 @@ def run(seed):
                 "SELECT id,label FROM data WHERE label IS NULL ORDER BY id",
                 "SELECT id,k,label FROM data ORDER BY id",
             ]
+    for cycle in range(20):
+        key = rng.randrange(-15, 16)
+        queries += [
+            "BEGIN TRANSACTION",
+            f"UPDATE data SET k=k+1 WHERE k={key}",
+            f"INSERT INTO data VALUES ({500+cycle},NULL,'transaction')",
+            f"DELETE FROM data WHERE k={key+1} AND id%2=0",
+            "SELECT id,k,label FROM data ORDER BY id",
+            "COMMIT" if cycle % 2 else "ROLLBACK",
+            "SELECT id,k,label FROM data ORDER BY id",
+        ]
     expected = []
     for q in queries:
         cursor = oracle.execute(q)

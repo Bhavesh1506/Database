@@ -14,7 +14,7 @@ pub(super) struct Manager {
     pub(super) start: Option<Snapshot>,
     nested: bool,
     blocked: bool,
-    id: u64,
+    pub(super) id: u64,
     peak: usize,
 }
 pub(super) struct Snapshot {
@@ -135,7 +135,22 @@ impl Database {
                 Err(e)
             }
             Ok(out) => {
-                let pages = self.pool.disk(|d| d.stage.images.len());
+                // Count shared images only once while the statement savepoint is live.
+                let pages = self.pool.disk(|d| {
+                    let retained = save.as_ref().map_or(0, |s| {
+                        s.stage
+                            .images
+                            .iter()
+                            .filter(|(id, old)| {
+                                d.stage
+                                    .images
+                                    .get(id)
+                                    .is_none_or(|new| !std::rc::Rc::ptr_eq(old, new))
+                            })
+                            .count()
+                    });
+                    d.stage.images.len() + retained
+                });
                 self.tx.peak = self.tx.peak.max(pages);
                 if auto {
                     self.commit()?;

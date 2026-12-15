@@ -204,3 +204,37 @@ The script also joins students to departments. A nested loop compares each outer
 - Why can pushing one branch of OR into an index lose answers?
 - Why does a full sort delay the first result even with LIMIT 1?
 - Which borrow ends between collecting update targets and changing the heap? What could go wrong if a key changed under a live cursor?
+
+## Phases 7 and 8 • Following a transfer through a crash
+
+Build the shell with `cargo build --bin stratadb` and run `python examples/bank.py`. Read [the SQL](../examples/bank.sql) alongside the output. Each account starts with 50. Moving 10 gives 40 and 60. The sum should stay 100.
+
+### Four properties to reason about
+
+- **Atomicity** means both balance changes take effect together. A statement savepoint is smaller than a transaction. A duplicate in the second VALUES row removes the first insert too, while earlier successful statements in the transaction remain visible. Without BEGIN each mutation has its own implicit commit, so two standalone UPDATEs can leave a half-transfer.
+- **Consistency** combines engine invariants, such as a unique account ID, with application rules. The application must check that each UPDATE affected exactly one account and roll back otherwise. SQL alone cannot infer that requirement.
+- **Isolation** here comes from one owner executing serially. It reads its own staged changes. There are no simultaneous snapshots.
+- **Durability** depends on the write ordering, filesystem and device. The [test contract](wal.md) covers process exits. A hardware power cut exercises additional layers.
+
+### Trace the bytes
+
+1. The [session](../src/sql/session.rs) borrows Database mutably. BEGIN saves directories, index state and free pages in [transactions.rs](../src/database/transactions.rs). Database owns that state across calls. Look for Option::take when finishing a transaction. It moves the original snapshot out exactly once.
+2. The [executor](../src/sql/execute.rs) collects the matching RowId before changing a balance. [HeapTable::change](../src/heap.rs) encodes the replacement. The ID index requires no change for a balance-only edit. Later the demo changes the indexed key from 1 to 3. [Index maintenance](../src/database/indexes.rs) removes the old pair and inserts the new one. ROLLBACK restores both the heap and tree. The lookup for 1 finds balance 40 again.
+3. [DiskManager](../src/disk.rs) redirects allocation and dirty eviction to private 4096-byte images. A one-frame pool can evict a modified heap page to make space for an index leaf. This is **NO-STEAL** because the main file never receives uncommitted changes. A STEAL design can require persistent undo information to reverse them. Rc shares immutable blocks between the live map and a statement snapshot. Replacing an entry leaves the old bytes available for rollback.
+4. On the fresh demo both balances fit one heap page. The second UPDATE replaces the first staged image with a version containing both changes. [Log::encode](../src/disk/wal.rs) emits 64 header bytes, two 4112-byte records for block zero and the heap page, then 24 commit bytes. The resulting 8312-byte write-ahead log contains final page contents. A checksum can detect many wrong bytes. It cannot say whether all changes were authorized to reach the main file.
+5. Log::commit writes and synchronizes pending, then publishes it by rename with the directory barrier where supported. A write can finish while bytes still sit in the OS cache. sync_all asks the OS to persist file data and metadata. The rename makes a complete log discoverable. After the commit point, an apply error requires **redo**. Returning an ordinary rollback result would mislead the client.
+6. Log::install overwrites absolute page offsets. A **torn write** can leave part of an old page mixed with new bytes. Log::recover can replace that image before decoding the catalog. Writing the same final balance of 40 twice gives 40. Repeating a subtraction twice would give 30. This is why physical redo is idempotent.
+7. A successful return waits for main-file sync (**FORCE**) and removal of the WAL (**checkpoint**). A NO-FORCE engine could return sooner but would need to retain redo until later. An interruption between publication and acknowledgment leaves the client uncertain. Check authoritative state after reopening before resubmitting any transfer. Result propagates the cause and commit outcome separately.
+
+### Exercises
+
+1. Inside BEGIN, insert two accounts with the same new ID. Predict the rows after the error, then run a valid insert and ROLLBACK. Check the index with a point lookup.
+2. Run `cargo test --lib disk::crash::process_exits -- --nocapture`. In [the test](../src/disk/crash.rs), find the last fault that must yield 50/50 and the first one yielding 40/60 after process exit.
+3. Set the staging limit to one page on an idle database with an indexed table. Predict why changing a key can fail while changing a balance succeeds. Compare with a one-frame buffer and the default staging limit.
+
+### Interview questions
+
+- Why can a complete commit record in the pending file still be abandoned?
+- Why does flushing uncommitted frames directly to the database break redo-only recovery?
+- What must survive a second interruption during replay?
+- Why might transaction batching lower time per insert yet increase memory use?
