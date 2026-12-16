@@ -63,7 +63,7 @@ python examples/bank.py
 cargo test --lib disk::crash
 ```
 
-Local Windows runs passed 76 tests in each profile and 3664 SQLite statement comparisons. Hard-link tests need a filesystem that allows creating aliases. Linux remains unverified.
+[Linux and Windows CI](docs/release.md#release-checklist) each passed 76 tests per profile and 3664 SQLite statement comparisons. Hard-link tests need a filesystem that allows creating aliases.
 
 ## Measurements
 

@@ -24,7 +24,7 @@ These suspected failures were not reproduced within the tested contracts. [SQL l
 
 - **Theoretical resource exhaustion.** Length checks and checked integer operations protect specific decoders and expressions. A CLI line is allocated before token limits apply. Deep manually constructed ASTs bypass text parsing limits. Materialized groups, staging, concurrent active pools and allocator overhead can still consume significant memory. Do not expose this shell to hostile traffic.
 - **Documented limitations.** A leaked lease or an application waiting cyclically across sessions can stall progress. Use deadlines. External edits, hard-link aliases across restarts and moving sidecars violate ownership assumptions. Checksums detect accidental damage without authentication. Process termination tests do not cover hardware power failure.
-- **Platform gap.** Windows ownership, competing opens, hard links, publication, synchronization calls, failure injection and interrupted replay were exercised locally. Linux advisory locking, directory sync and replay still require a Linux run.
+- **Platform scope.** [Ubuntu and Windows CI](release.md#release-checklist) exercised competing opens, hard links, publication, failure injection and interrupted replay. Other filesystems and hardware power failure remain unverified.
 
 ## Reproduce
 

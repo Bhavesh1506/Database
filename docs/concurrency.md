@@ -61,4 +61,4 @@ The owner runs [recovery](wal.md) before sessions are available. Writer access e
 - `cargo test --lib shared::tests` pauses two indexed queries inside actual page reads and requires both arrivals before release.
 - `cargo test --test concurrency` checks isolation, timeouts, FIFO behavior, aliases, rollback and seeded transfers. Seeds 9001–9006 drive four writers and two readers. A separate integer model applies the committed deltas, which commute across writer schedules.
 - `cargo test --lib disk::crash` includes competing process opens, interrupted shared publication and replay, and injected failures while a reader waits. Child deadlines and channel waits are bounded.
-- Windows was tested locally. Hard-link creation requires filesystem permission. Linux behavior awaits verification.
+- [Ubuntu and Windows CI](release.md#release-checklist) passed these tests. Hard-link creation requires filesystem permission.

@@ -4,7 +4,7 @@ Phases 0 through 10 are implemented. The [educational release candidate](release
 
 | Phase | Scope | Verification goal |
 |---|---|---|
-| 0 • Implemented | Cargo, Git, safe Rust, CI configuration and learning guide | Local build and quality checks, remote CI pending |
+| 0 • Implemented | Cargo, Git, safe Rust, CI configuration and learning guide | Local build and quality checks, [Ubuntu and Windows CI](release.md#release-checklist) |
 | 1 • Implemented | Versioned files, disk manager, slotted records and demo | Reopen, capacity, malformed inputs, model comparison |
 | 2 • Implemented | [Bounded buffer pool and page guards](buffer.md) | Pinning, LRU, dirty flush errors, exhaustion and [read experiments](benchmarks/phase2.md) |
 | 3 • Implemented | [Typed rows, heap tables and catalog](relational-format.md) | Reopen, one-frame scans, generation reuse, corruption, I/O errors and [heap measurements](benchmarks/phase3.md) |
