@@ -1,31 +1,77 @@
 # StrataDB
 
-An educational embedded database in Rust 2024. Phases 0 through 9 cover disk pages, a bounded buffer pool, typed heap tables, a persistent catalog, single-column B+ trees, SQL, redo recovery and concurrent sessions. The engine uses only the standard library.
+A disk-backed, embedded relational database built from scratch in safe Rust 2024. The engine uses only the standard library. Follow one SQL statement from tokens to a checksummed page, then interrupt a commit and watch recovery replay it.
 
-## Try concurrent sessions
+**Proposed v0.1.0 educational release** · [Release notes](docs/release.md) · [Architecture](docs/architecture.md) · [Learning guide](docs/learning.md) · [Correctness review](docs/review.md)
 
-Run `cargo run --bin concurrency_demo -- accounts.strata` with a fresh path. One owner admits multiple read-only transactions or one exclusive writer. See the [shared Rust API and isolation contract](docs/concurrency.md), [decision](docs/adr/0009-concurrency.md) and [reader scaling experiment](docs/benchmarks/phase9.md).
-
-## Try SQL
-
-Choose a fresh database path for the script. Reopen it interactively with the second command.
-
-```sh
-cargo run --bin stratadb -- school.strata examples/school.sql
-cargo run --bin stratadb -- school.strata
+```text
+SQL shell / Rust API
+       │
+       ├── shared sessions → FIFO read or exclusive write lease
+       ▼
+parser → binder → logical plan → physical operators → result rows
+                                      │
+                            catalog · heap · B+ tree
+                                      │
+                        private pool + staged changes
+                                      │
+                 full-page redo → install → checkpoint
+                                      │
+                             4096-byte pages
 ```
 
-Try `EXPLAIN SELECT name FROM students WHERE score >= 90;` and `.help`. See the [SQL reference and verification](docs/sql.md), [query walkthrough](docs/learning.md) and [release measurements](docs/benchmarks/phase6.md). Failed statements restore their savepoint. See the [transaction contract and v1 migration](docs/wal.md) before opening older files.
+## Quick start
 
-## Try transactions
+Install stable Rust with rustup and a native linker. Python 3 with sqlite3 is optional for the verification and demo scripts. Run from the repository root.
 
 ```sh
+rustup toolchain install stable --component rustfmt,clippy
+cargo +stable build --release
+python examples/portfolio.py
+```
+
+The [driver](examples/portfolio.py) runs a [SQL workload](examples/portfolio.sql), checks the original scores after rollback and reopen, then runs two concurrent readers and a waiting writer in a separate temporary database. For a persistent copy, choose a fresh path for the first command.
+
+```sh
+cargo run --bin stratadb -- league.strata examples/portfolio.sql
+cargo run --bin stratadb -- league.strata
+```
+
+Try the following in the shell. The unique index on scores.id enables IndexLookup. The final read returns 35.
+
+```sql
+EXPLAIN SELECT points FROM scores WHERE id=2;
+BEGIN;
+UPDATE scores SET points=99 WHERE id=2;
+SELECT points FROM scores WHERE id=2;
+ROLLBACK;
+SELECT points FROM scores WHERE id=2;
+```
+
+Use `.help` for commands. The [SQL subset](docs/sql.md) includes typed tables, nullable values, single-column indexes, inner joins, grouping, aggregates, ordering, limits and transactional DDL and DML. Run `cargo run --bin concurrency_demo -- accounts.strata` on a fresh path to inspect [session isolation](docs/concurrency.md).
+
+## Verification
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-targets --all-features
+cargo test --release --workspace --all-targets --all-features
 cargo build --bin stratadb
-python examples/bank.py
 python tests/sqlite_diff.py
+python examples/bank.py
+cargo test --lib disk::crash
 ```
 
-The [bank script](examples/bank.sql) transfers funds and rolls back an indexed edit. The driver checks a rejected multi-row insert and reopens the file, then runs process-exit tests. Python is only needed for these drivers. See [Phase 8 measurements](docs/benchmarks/phase8.md).
+Local Windows runs passed 76 tests in each profile and 3664 SQLite statement comparisons. Hard-link tests need a filesystem that allows creating aliases. Linux remains unverified.
+
+## Measurements
+
+Run `cargo run --release --example release_bench` and `cargo run --release --example concurrency_bench`. On a Ryzen 5 5600H Windows run, the 100k × 32 join median fell from 510.44 ms forced nested to 62.46 ms hashed. Ordered LIMIT with offset took 42.56 ms versus 98.39 ms forced full sort. A broad index scan lost to the heap (72.29 vs 42.96 ms). One shared reader improved from 1306 to 3843 point queries/s against c8d57ef. See [workloads, regressions, raw CSV and SQLite reference](docs/benchmarks/phase10/) before comparing machines.
+
+## Compatibility and failure model
+
+Use [relational v2](docs/wal.md) with Database and the separate [raw format](docs/format.md) with DiskManager. Pages use explicit little-endian fields. Phase 10 changes no disk format. Copy a clean v1 database with Database::upgrade_v1 to a new path. Keep sidecars together. One owner supports overlapping readers or an exclusive writer. Transactions stage changes privately and synchronize redo before installing committed pages. Reopen after a publication failure to recover before retrying. Tests cover process exits. Power loss, concurrent writers, MVCC, multi-process sessions and general SQL compatibility are outside this release. Use disposable data.
 
 ## Storage demos
 
@@ -48,6 +94,6 @@ The [relational demo](src/bin/relational_demo.rs) creates two tables and reopens
 
 The buffer demo uses one frame to show duplicate pins, a dirty eviction and a reload. See the [buffer contract](docs/buffer.md), [guard and LRU decision](docs/adr/0002-buffer-pool.md) and [read experiment](docs/benchmarks/phase2.md). Reproduce the experiment with `cargo run --release --example buffer_bench`.
 
-Read the [Rust walkthrough](docs/learning.md), [architecture](docs/architecture.md), [format](docs/format.md), [decision record](docs/adr/0001-pages.md) and [roadmap](docs/roadmap.md). See [AGENTS.md](AGENTS.md) for the full quality checks. CI runs on Windows and Linux.
+Read the [Rust walkthrough](docs/learning.md), [architecture](docs/architecture.md), [format](docs/format.md), [decision record](docs/adr/0001-pages.md) and [roadmap](docs/roadmap.md). See [AGENTS.md](AGENTS.md) for the full quality checks. CI is configured for Windows and Linux.
 
 Use one owner per file. Keep sidecars with their database. There is no MVCC or verified power-loss guarantee. Use disposable data.

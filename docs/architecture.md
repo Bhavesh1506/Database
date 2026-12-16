@@ -1,4 +1,4 @@
-# Architecture at Phase 9
+# Architecture at Phase 10
 
 One library crate serves the direct disk, buffered and relational demos. The public API is re-exported by [lib.rs](../src/lib.rs). Private modules separate responsibilities.
 
@@ -86,6 +86,12 @@ See the [frontend decision](adr/0005-sql-frontend.md), [execution decision](adr/
 
 ## Concurrent sessions
 
-[SharedDatabase](concurrency.md) retains the original OS file ownership across worker lifetimes. It runs recovery once before admitting sessions. Each shared read or exclusive write lease gets a thread-local Database. The queue mutex never protects page data. A worker drops its frames before releasing its lease. Readers have independent read-only file positions and no write-ahead log publisher. The writer exclusively controls commit and checkpoint. See [ADR 0009](adr/0009-concurrency.md). Concurrent writers and MVCC remain out of scope.
+[SharedDatabase](concurrency.md) retains the original OS file ownership across worker lifetimes. It runs recovery once before admitting sessions. Each shared read or exclusive write lease gets a thread-local Database. The queue mutex never protects page data. Writers discard their private worker. A clean reader can retain its pool under the [generation checks](adr/0010-reader-reuse.md). Readers have independent read-only file positions and no write-ahead log publisher. The writer exclusively controls commit and checkpoint. See [ADR 0009](adr/0009-concurrency.md). Concurrent writers and MVCC remain out of scope.
 
 See [ADR 0001](adr/0001-pages.md) for the unchanged disk format decision. Keep future compatibility decisions in new ADRs.
+
+## From SQL to a committed page
+
+For the [portfolio workload](../examples/portfolio.sql), parsing produces a statement. A shared session acquires the appropriate FIFO lease before binding names against the validated catalog. A direct Database already owns the file. The planner chooses an index lookup for score id 2. Execution retrieves a heap identity, checks its generation, decodes the typed row through the pool, tests the residual and projects points. [Hash join and Top-K](adr/0011-operators.md) specialize eligible queries.
+
+A writer records a statement savepoint before changing heap and index images. An error restores that boundary. ROLLBACK discards the transaction. COMMIT synchronizes and publishes full-page redo, installs pages, synchronizes the database and checkpoints under exclusive ownership. An uncertain publication fences access until recovery. The next reader checks identity and generation after admission, replacing stale metadata and pages together. No reader cache substitutes for recovery at open.

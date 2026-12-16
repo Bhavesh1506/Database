@@ -1,4 +1,4 @@
-# Shared sessions • Phase 9
+# Shared sessions • Phase 10
 
 The [design decision](adr/0009-concurrency.md) selects private workers and strict database-wide locking. A SharedDatabase is the only owning handle for a file. Create one or open it after the previous owner has closed. Pass clones into threads and create a SharedSession inside each thread. Session IDs are unique within that owner. No public operation accepts another session's transaction ID.
 
@@ -52,7 +52,7 @@ Do not hold one lease while synchronously waiting for another session to finish 
 
 ## Cache and recovery
 
-Each grant checks identity, generation floor, absence of published redo, header integrity and size, then loads fresh directories, trees and a private pool. No cache survives a lease. The cost is a full bootstrap per transaction and memory per concurrent reader. Batch related reads under one lease where appropriate. See [measurements](benchmarks/phase9.md).
+Each grant checks identity, generation floor, absence of published redo, header integrity and size and committed generation. Only a successful read can leave a private idle worker, at most one per session and eight per owner. A changed generation replaces all derived state. Writers always bootstrap. See [reader reuse](adr/0010-reader-reuse.md) and [measurements](benchmarks/phase10/).
 
 The owner runs [recovery](wal.md) before sessions are available. Writer access extends through WAL sync, publication, installation, database sync and checkpoint. A publication failure, unwind during publication or worker bootstrap failure blocks future grants. Queued clients receive RecoveryRequired. Drop all sessions and owner clones before reopening. The OS ownership lock spans the blocked interval. Unwinding outside publication discards local staged data on abandonment. Never blindly retry an uncertain commit.
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-Phases 0 through 9 are implemented. Later phases are proposals for review. Each requires its own scope decision, invariants, automated tests and documentation before advancing.
+Phases 0 through 10 are implemented. The [educational release candidate](release.md) ends this roadmap.
 
 | Phase | Scope | Verification goal |
 |---|---|---|
@@ -14,6 +14,6 @@ Phases 0 through 9 are implemented. Later phases are proposals for review. Each 
 | 7 • Implemented | [Transactions](adr/0007-transactions.md), commit, rollback and visibility | Staged writes, abort behavior and isolation model |
 | 8 • Implemented | [WAL](wal.md), redo recovery and checkpoints | Injected failures, committed replay, incomplete tails and replay twice |
 | 9 • Implemented | [Concurrent sessions and database locks](concurrency.md) | Reader overlap, FIFO waits, rollback, file ownership, crash recovery and [scaling](benchmarks/phase9.md) |
-| 10 • Proposed | Query planning, profiling and performance evaluation | Equivalent results, repeatable release workloads and documented trade-offs |
+| 10 • Implemented | [Reader reuse, hash joins and Top-K](benchmarks/phase10/) | Equivalent results, repeatable release workloads and documented trade-offs |
 
-Phase 9 permits parallel readers and one exclusive writer. Review the measured cost of fresh worker initialization before deciding future optimization priorities.
+Phase 9 permits parallel readers and one exclusive writer. Phase 10 retains that isolation model and reuses validated readers.

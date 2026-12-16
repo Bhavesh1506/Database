@@ -1,4 +1,4 @@
-# SQL reference • Phase 9
+# SQL reference • Phase 10
 
 ## Running the shell
 
@@ -78,4 +78,8 @@ BEGIN and BEGIN TRANSACTION are equivalent. Nested BEGIN and idle COMMIT or ROLL
 
 Inputs have [parser limits](adr/0005-sql-frontend.md). Queries allow eight joins, 1,024 projected fields and 32 expressions each for grouping and ordering. [Materialization budgets](adr/0006-query-execution.md) limit large results. No disk spill, outer joins, DISTINCT, subqueries, CTEs, windows, views, triggers, floating types or general-purpose functions.
 
-Run `cargo build --bin stratadb` then `python tests/sqlite_diff.py` with Python 3 and its sqlite3 module. The [external oracle](../tests/sqlite_diff.py) compares ordered results, NULLs, aggregates, joins and mutations and explicit transactions, restarting the shell after statement 500. SQLite 3.50.4 matched 896 statements each for seeds 7943 and 20261213 on Windows. An initial temporary-directory permission failure was resolved by using target for test data. No result mismatches remained. Exact AVG, strict types and error behavior are tested separately in [Rust](../tests/sql.rs). SQLite is absent from the engine.
+Run `cargo build --bin stratadb` then `python tests/sqlite_diff.py` with Python 3 and its sqlite3 module. The [external oracle](../tests/sqlite_diff.py) compares ordered results, NULLs, aggregates, joins and mutations and explicit transactions, restarting the shell after statement 500. SQLite 3.50.4 matched 916 statements each for seeds 7943, 20261213, 104729 and 881726 on Windows. An initial temporary-directory permission failure was resolved by using target for test data. No result mismatches remained. Exact AVG, strict types and error behavior are tested separately in [Rust](../tests/sql.rs). SQLite is absent from the engine.
+
+## Physical alternatives
+
+EXPLAIN shows a bounded hash join for eligible cross-input equality. Runtime sizing can select nested loops. Small ordered limits can use Top-K. See [ADR 0011](adr/0011-operators.md). In Rust, Session::force_heap(true), force_nested(true) and force_full_sort(true) enable reference execution. The [operator tests](../tests/optimization.rs) compare both paths.

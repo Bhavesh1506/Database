@@ -226,8 +226,31 @@ fn run() -> Result<()> {
             batch,
         )
     };
-    db.close()?;
-    result
+    finish(db, result)
+}
+fn finish(db: Database, result: Result<()>) -> Result<()> {
+    match (result, db.close()) {
+        (Err(primary), Err(close)) => {
+            Err(format!("{primary} (close also failed with {close})").into())
+        }
+        (Err(primary), Ok(())) => Err(primary),
+        (Ok(()), closed) => closed.map_err(Into::into),
+    }
+}
+#[cfg(test)]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+#[test]
+fn close_preserves_commit_diagnostic() {
+    let tmp = common::Temp::new();
+    let mut db = Database::create(&tmp.0, 1).unwrap();
+    let wal = tmp.0.with_added_extension("wal");
+    fs::write(&wal, b"occupied").unwrap();
+    let result = shell(&mut db, &b"create table a(k int);\n"[..], false, true);
+    let error = finish(db, result).unwrap_err().to_string();
+    fs::remove_file(wal).unwrap();
+    drop(tmp);
+    assert!(error.contains("aborted before publication"), "{error}");
 }
 fn main() -> std::process::ExitCode {
     match run() {

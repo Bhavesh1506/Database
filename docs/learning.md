@@ -275,3 +275,32 @@ Two clients can still separately read 50, each calculate 51 and each store 51 if
 - Why must a queued writer sometimes delay a compatible reader?
 - Why must the exclusive lease cover checkpointing and failed publication?
 - How does a filesystem ownership lock differ from the transaction queue?
+
+## Final lab • Twelve stops through StrataDB
+
+Start with `python examples/portfolio.py`. Follow the read of score 2, then follow the update in the opposite direction. Try each experiment before answering the question.
+
+| Topic and source | Experiment | Interview question |
+|---|---|---|
+| 1. [Ownership](../src/buffer.rs) | Trace PageGuard from fetch through Drop. A guard owns a pin. A borrowed view cannot outlive its source. | Why can returning a bare slice make eviction unsafe? |
+| 2. [Physical storage](../src/disk.rs) | Locate a page at its id times 4096 and inspect a disposable copy before and after a bit flip with the review test. | Why check size as well as checksum? |
+| 3. [Slots](../src/page.rs) and [rows](../src/row.rs) | Encode a text value, delete its neighbor, compact and re-read. Compare the slot and payload offsets. | Why does heap identity also need a generation? |
+| 4. [Buffer pool](buffer.md) | Run buffer_demo with one frame. Count the writes that a second lookup avoids. | Which state must survive failed dirty eviction? |
+| 5. [B+ tree](index-format.md) | Run index_demo with --tree and follow a duplicated key through the leaves. | What determines ordering among equal keys? |
+| 6. [SQL compiler](../src/sql/binder.rs) | Change points to a missing name and then to an incomplete expression. Compare binding and syntax errors. | Why can parsing run before a lease but binding requires it? |
+| 7. [Planning](../src/sql/physical.rs) | Compare EXPLAIN for id equality and an unindexed points filter. | Why retain the predicate after an index lookup? |
+| 8. [Optimization](../src/sql/execute.rs) | In a local copy of the operator tests add a duplicate key, a NULL and a tied cutoff. Compare forced plans. | Why can hashing suppress an arithmetic error? |
+| 9. [ACID](../src/database/transactions.rs) | In the shell insert a duplicate id after a valid update. Inspect the update before rolling back. | How do statement atomicity, constraints, isolation and persistence differ? |
+| 10. [Recovery](../src/disk/wal.rs) | Run the process_exits test. Identify which interruptions leave published redo. | Why must replay work twice? |
+| 11. [Sessions](../src/shared.rs) | Trace the late reader timeout in concurrency_demo. Locate the generation check after a writer. | How can FIFO prevent overtaking yet allow a long wait? |
+| 12. [Measurement](../examples/lifecycle.rs) | Compare fresh and reused bootstrap counts, then rerun without profiling using concurrency_bench. | Why can summing nested spans exceed wall time? |
+
+### Reading the optimized Rust
+
+In execute.rs the inner rows live in a Vec. The hash map owns a key and stores a position. A second vector links each duplicate to the next position. Positions avoid references into an owned vector that would complicate moving the join into its iterator. Building the chains backwards lets the iterator emit matches in original order. An absent bucket produces no pair. A failed budget check instead selects nested loops, preserving results. Compare Option for these alternatives with Result on fallible expression evaluation, where a caller must propagate an error.
+
+For a second exercise, predict how many rows survive each partition with LIMIT 25 OFFSET 10. At 70 candidates the implementation keeps 35. Later candidates still compete. Add ties across two such boundaries and check that the ordinal preserves the full-sort answer.
+
+### Production perspective
+
+StrataDB resembles SQLite in embedding a database in the application, but restricts file ownership to one process and blocks writers behind readers. SQLite WAL can let readers continue on older snapshots while a writer appends. PostgreSQL uses multiple row versions and visibility rules to support concurrent work, with additional cleanup and conflict handling. StrataDB pays for simplicity with private worker memory, full verification on refresh, a single writer and synchronous checkpointing. Its rule-based planner, materialized groups and lack of disk spill make skew and large intermediate results especially important. Measure those limits before extrapolating a small benchmark.

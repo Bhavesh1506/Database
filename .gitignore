@@ -2,3 +2,5 @@
 *.strata
 *.strata.wal
 *.strata.wal.*.pending
+__pycache__/
+*.pyc
