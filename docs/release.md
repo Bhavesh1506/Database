@@ -1,6 +1,6 @@
-# StrataDB v0.1.0 • Proposed release
+# StrataDB v0.1.0 • Release verification
 
-This candidate completes Phase 10. No tag or publication. Use disposable data. Start with the [guided demo](../README.md) and inspect the [review](review.md) and [measurement report](benchmarks/phase10/).
+[Published on GitHub](https://github.com/Bhavesh1506/Database/releases/tag/v0.1.0) from the annotated [v0.1.0 tag](https://github.com/Bhavesh1506/Database/tree/v0.1.0). Use disposable data. Start with the [guided demo](../README.md) and inspect the [review](review.md) and [measurement report](benchmarks/phase10/).
 
 ## Release checklist
 
@@ -9,8 +9,8 @@ This candidate completes Phase 10. No tag or publication. Use disposable data. S
 - [x] Passed the [Windows checks](../README.md#verification) and strict library rustdoc. No doctests were present. One standalone six-test concurrency run reported 837.76 seconds. Three repeats passed in 0.45–0.53 seconds. The delay remains unexplained.
 - [x] Checked historical benchmark tables against the archived CSVs and recomputed Phase 10 comparisons. These are checks of recorded evidence. No new performance run is claimed.
 - [x] Reviewed the tracked tree, reachable Git objects, documentation links and Cargo file list. A pattern scan found no embedded credentials, absolute user paths or generated databases. This scan cannot rule out every secret.
-- [x] Verified [b182026](https://github.com/Bhavesh1506/Database/commit/b182026374d8b15816aea123db50ad422376c8dd) on [Ubuntu](https://github.com/Bhavesh1506/Database/actions/runs/49852898167/job/153616811229) and [Windows](https://github.com/Bhavesh1506/Database/actions/runs/49852898167/job/153616810498). Both jobs passed formatting, strict Clippy, debug and release tests, SQLite comparisons and both demo drivers. The logs include ownership, hard-link, interrupted publication and replay tests.
-- [ ] Obtain release authorization before tagging or publishing.
+- [x] Verified [7cd8159](https://github.com/Bhavesh1506/Database/commit/7cd8159af9d6e4975f2f5d1ea49b38436a707191) on [Ubuntu](https://github.com/Bhavesh1506/Database/actions/runs/49855073688/job/153624474424) and [Windows](https://github.com/Bhavesh1506/Database/actions/runs/49855073688/job/153624473794). Both jobs passed formatting, strict Clippy, debug and release tests, SQLite comparisons and both demo drivers. The logs include ownership, hard-link, interrupted publication and replay tests.
+- [x] Published the authorized GitHub release. The Ubuntu job also passed five extra seven-test crash suites in each build profile.
 
 ## Verification record
 
@@ -25,4 +25,4 @@ Phase 10 leaves relational v2, SLOT v1 and WAL encoding unchanged. Use [offline 
 - Built a dependency-free embedded relational database in safe Rust with persistent B+ trees, SQL planning, FIFO reader/writer isolation and full-page WAL recovery tested through process termination.
 - Reduced median latency for a local 100k × 32 equality join from 510.44 ms with forced nested loops to 62.46 ms with bounded hashing in a [three-round Windows release benchmark](benchmarks/phase10/). Verified the SQL subset against 3664 SQLite statements across four seeds.
 
-Before publishing, confirm both [workflow](../.github/workflows/ci.yml) jobs passed on the commit selected for tagging.
+The [release workflow](https://github.com/Bhavesh1506/Database/actions/runs/49855073688) records both platforms on the tagged commit.
