@@ -51,5 +51,5 @@ Before catalog bootstrap, validate a published log in full. Require a matching i
 
 - `cargo test --lib disk::crash` runs injected errors and separate child processes exiting without Rust destructors. The bank transfer builds an audit table and forces index growth in one transaction. The harness checks both balances, count, sum, catalog, tree height and all index references. It interrupts replay twice and exercises truncated, damaged, unrelated and stale logs.
 - `cargo test --test transactions` covers the one-frame overlay, rollback of relocation, merges and rebuilding, and a vector model with seed 741.
-- `cargo build --bin stratadb`, `python examples/bank.py` and `python tests/sqlite_diff.py` exercise the shell, reopen and the external reference. SQLite seeds 7943 and 20261213 each run 896 statements, including 20 explicit transactions. The reference uses its native autocommit mode.
+- `cargo build --bin stratadb`, `python examples/bank.py` and `python tests/sqlite_diff.py` exercise the shell, reopen and the external reference. SQLite seeds 7943, 20261213, 104729 and 881726 each run 916 statements, including 20 explicit transactions. The reference uses its native autocommit mode.
 - See [measurements](benchmarks/phase8.md) for the bounded release run.

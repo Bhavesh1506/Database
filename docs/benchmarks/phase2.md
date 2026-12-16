@@ -1,5 +1,7 @@
 # Phase 2 read experiment • 13 December 2026
 
+**Historical measurement.** Run the commands below in an isolated export of `bba3019` with a fresh target directory. The raw buffer experiment has no relational transaction layer.
+
 How does locality change elapsed time and the number of calls to DiskManager::read? The [release example](../../examples/buffer_bench.rs) compares direct and cached access in one process. The Phase 1 baseline is commit `ab7f3bf`. Both paths use its same production DiskManager and v1 codec in the Phase 2 build. The comparison uses the direct API in that build, without checking out another revision.
 
 ## Method

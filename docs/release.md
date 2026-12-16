@@ -2,6 +2,16 @@
 
 This local candidate completes Phase 10. No tag or publication. Use disposable data. Start with the [guided demo](../README.md) and inspect the [review](review.md) and [measurement report](benchmarks/phase10/).
 
+## Release checklist
+
+- [x] Verified the [MIT license](../LICENSE), Cargo and lockfile version 0.1.0, edition 2024, zero dependencies and disabled registry publishing.
+- [x] Built a fresh export of c232e37 on Windows GNU with stable Rust 1.100.1. Ran the portfolio, league, school, concurrent sessions and storage examples using disposable files. The indexed score changed to 99 and returned to 35 after rollback.
+- [x] Passed the [Windows checks](../README.md#verification) and strict library rustdoc. No doctests were present. One standalone six-test concurrency run reported 837.76 seconds. Three repeats passed in 0.45–0.53 seconds. The delay remains unexplained.
+- [x] Checked historical benchmark tables against the archived CSVs and recomputed Phase 10 comparisons. These are checks of recorded evidence. No new performance run is claimed.
+- [x] Reviewed the tracked tree, reachable Git objects, documentation links and Cargo file list. A pattern scan found no embedded credentials, absolute user paths or generated databases. This scan cannot rule out every secret.
+- [ ] After authorization, run the [workflow](../.github/workflows/ci.yml) on the final commit. Record the commit and successful Ubuntu and Windows job URLs. Inspect ownership, hard-link, interrupted publication and replay results on Linux. Local YAML validation does not verify a runner.
+- [ ] Obtain release authorization before tagging or publishing.
+
 ## Verification record
 
 On Windows, the isolated c8d57ef baseline passed formatting, strict Clippy, 68 tests each in debug and release and 1792 SQLite comparisons. The candidate passed the same checks with 76 tests per profile and 3664 comparisons against SQLite 3.50.4. These are repeated profiles of the same tests. All seven disk crash module tests also passed separately. The portfolio and bank demos verified reopen, rollback, overlapping readers, queued writers and transfer totals. Linux CI remains unverified.
@@ -13,6 +23,6 @@ Phase 10 leaves relational v2, SLOT v1 and WAL encoding unchanged. Use [offline 
 ## Portfolio wording
 
 - Built a dependency-free embedded relational database in safe Rust with persistent B+ trees, SQL planning, FIFO reader/writer isolation and full-page WAL recovery tested through process termination.
-- Reduced median latency for a local 100k × 32 equality join from 510.44 ms with forced nested loops to 62.46 ms with bounded hashing. Verified the SQL subset against 3664 SQLite statements across four seeds.
+- Reduced median latency for a local 100k × 32 equality join from 510.44 ms with forced nested loops to 62.46 ms with bounded hashing in a [three-round Windows release benchmark](benchmarks/phase10/). Verified the SQL subset against 3664 SQLite statements across four seeds.
 
 Before publishing, run the verification matrix on Linux and review any platform-specific ownership and recovery differences.

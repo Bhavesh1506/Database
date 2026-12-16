@@ -2,6 +2,9 @@
 name = "stratadb"
 version = "0.1.0"
 edition = "2024"
+description = "Educational embedded relational database with a SQL shell and full-page redo recovery"
+repository = "https://github.com/Bhavesh1506/Database"
+license = "MIT"
 publish = false
 
 [features]

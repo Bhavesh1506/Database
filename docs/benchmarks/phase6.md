@@ -1,5 +1,7 @@
 # Phase 6 SQL measurements
 
+**Historical measurement.** Run the commands below in an isolated export of `1d9d14c` with a fresh target directory. This run predates synchronized autocommits, hash joins and Top-K. The current SQL harness expects a different join plan.
+
 Run `cargo run --release --example sql_bench` from the root. The [harness](../../examples/sql_bench.rs) emits [raw CSV](phase6.csv). Local x86-64 Windows 10.0.26200, AMD Ryzen 5 5600H (12 logical processors), stable Rust 1.100.1 GNU, default release profile. No external database runs in this experiment.
 
 For each size a fresh database gets 32 frames, sequential integer IDs starting at zero, bucket = ID modulo ten, a unique ID tree and ten label keys. Population, index creation, sync and plan checks are outside timing. The harness checks EXPLAIN for lookup, range, heap and nested loop and asserts output counts. Each round runs the cases below in order on the same handle. Round zero warms up. Cells are median microseconds per operation over rounds 1–3, dividing each elapsed batch by repetitions first. CSV counts rows returned, buffer hits, misses and logical reads per batch. These reads may hit the OS cache. Cache state and CPU frequency were uncontrolled.

@@ -1,5 +1,7 @@
 # Phase 8 • How much work shares one synchronization?
 
+**Historical measurement.** Run the commands below in an isolated export of `a9b0fbb` with a fresh target directory. The current transaction harness also has a [Phase 10 run](phase10/transactions.csv).
+
 Local Windows 10.0.26200, AMD Ryzen 5 5600H, Rust 1.100.1 x86_64-pc-windows-gnu release test binary. Phase 8 sources based on 8fcdc6c. Use PowerShell from the repository root.
 
 ```powershell

@@ -1,6 +1,6 @@
 # StrataDB file format v1
 
-This document describes the original raw format. [Relational v1](relational-format.md) uses a distinct file magic and versioned records with the same physical blocks. Neither API converts the other format.
+This document describes the original raw format. [Relational v2](relational-format.md) uses a distinct file magic and versioned records with the same physical blocks. Neither API converts the other format.
 
 All integers are unsigned little-endian. Offsets are zero-based within a 4096-byte block. Ranges exclude their upper endpoint. No Rust struct layout is serialized.
 

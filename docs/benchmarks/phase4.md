@@ -1,5 +1,7 @@
 # Phase 4 • Index and heap measurements
 
+**Historical measurement.** Run the commands below in an isolated export of `5a6f8fc` with a fresh target directory. The original build predates transaction staging. Its million-row tree used 12,372 nodes, exceeding the v0.1.0 limit of 4096 staged data pages per transaction. Use the historical checkout for this experiment.
+
 The [release benchmark](../../examples/index_bench.rs) compares the same Phase 3 heap API with and without a non-unique integer index in the Phase 4 build. Phase 3 checkpoint `53a5204` supplied the baseline implementation. Each sample uses a new database and a byte-for-byte copy for the unindexed operations. See [raw results](phase4.csv).
 
 ## Reproduction

@@ -1,5 +1,7 @@
 # Phase 9 • Reader scaling and queueing
 
+**Historical measurement.** Run the commands below in an isolated export of `c8d57ef` with a fresh target directory. The current build reuses validated reader state. See the [paired measurements](phase10/).
+
 Run `cargo run --release --example concurrency_bench`. [Harness](../../examples/concurrency_bench.rs) and [144 CSV rows](phase9.csv) from the Phase 9 checkout based on a9b0fbb, Rust 1.100.1 x86_64-pc-windows-gnu, Windows 10.0.26200, Ryzen 5 5600H. Default release profile. No external SQL engine. OS cache and CPU scheduling uncontrolled.
 
 ## What was measured

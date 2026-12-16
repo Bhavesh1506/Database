@@ -1,6 +1,6 @@
 # Index records v1
 
-[Relational v1](relational-format.md) keeps the STRATARE file header and 4096-byte SLOT pages. Each index page uses exactly one live slot, slot 0. The four-byte record tags below include their version. Unknown tags, extra fields, invalid lengths and unsupported key versions are errors. All integers are unsigned little-endian unless specified. All offsets start at zero within the slot payload.
+[Relational v2](relational-format.md) keeps the STRATARE file header and 4096-byte SLOT pages. Each index page uses exactly one live slot, slot 0. The four-byte record tags below include their version. Unknown tags, extra fields, invalid lengths and unsupported key versions are errors. All integers are unsigned little-endian unless specified. All offsets start at zero within the slot payload.
 
 ## Descriptor IDX1
 

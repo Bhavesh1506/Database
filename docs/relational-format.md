@@ -8,7 +8,7 @@ Block 0 uses [relational header v2](wal.md) with a database identity and transac
 
 Data blocks retain the complete SLOT v1 header, checksum, directory and compaction rules. Bootstrap examines exactly pages 1 through N in ascending order through the buffer pool. Each must have a live slot 0. Its first four bytes identify a table descriptor, heap page, or [index record](index-format.md). The empty database has N = 0.
 
-Phase 4 adds IDX1 descriptors, IXB1 branches, IXL1 leaves, IXF1 reusable nodes and IXD1 reserved descriptor IDs. Existing Phase 3 files open directly. Adding an index, even a failed build leaving a reservation, can introduce records that Phase 3 rejects. Dropping all indexes does not remove the extension records. Keep a pre-index copy for use with older readers. Raw files, heap records, table descriptors and row codec bytes remain unchanged.
+Phase 4 adds IDX1 descriptors, IXB1 branches, IXL1 leaves, IXF1 reusable nodes and IXD1 reserved descriptor IDs. Phase 4 could open Phase 3 files directly. The current engine requires offline migration for all relational v1 files. Adding an index introduces records that Phase 3 rejects. Dropping all indexes does not remove the extension records. Keep a pre-index copy for use with older readers. Raw files, heap records, table descriptors and row codec bytes remain unchanged.
 
 ## Table descriptor
 

@@ -1,6 +1,6 @@
 # Phase 10 performance report
 
-Windows NT 10.0.26200, AMD Ryzen 5 5600H (12 logical processors), stable Rust 1.100.1 x86_64-pc-windows-gnu, default release profile. OS cache, CPU frequency, antivirus and scheduling uncontrolled. These are local observations. All CSV times are ns unless indicated. Round zero warms repeated cases. Reported medians use rounds 1–3 except transaction measurements (1–5). No confidence intervals or query tails inferred from three samples.
+Windows NT 10.0.26200, AMD Ryzen 5 5600H (12 logical processors), stable Rust 1.100.1 x86_64-pc-windows-gnu, default release profile. OS cache, CPU frequency, antivirus and scheduling uncontrolled. These are local observations. All CSV times are ns unless indicated. Round zero warms repeated cases. Reported medians use rounds 1–3 for repeated queries and 1–5 for transaction measurements. The 100k insertion median uses batches 1–9 after the first batch. Each index build was timed once. No confidence intervals or query tails inferred from three samples.
 
 ## Reproduce from the repository root
 
@@ -25,7 +25,7 @@ Pass `-- 10000` to release_bench to restrict the size. For the earlier reader ba
 2. **Join pair construction.** Five joins copied 40,960 candidate pairs in about 4.86 ms. Restricting candidate construction gave the largest query win. Keep residual checks and fall back for error-sensitive expressions.
 3. **Sorting.** Partitioning the best 35 rows saved about 56 ms at 100k. Stable ties require an input position. See [ADR 0011](../../adr/0011-operators.md).
 4. **Publication.** In the first ten-update sample savepoint copying took 6.6 µs, staging 50.4 µs and WAL encoding 18.7 µs against 2.02 ms WAL sync and 1.99 ms database sync. Prefer explicit batches. Encoding deltas complicates replay and skipping a sync changes the contract.
-5. **Build and validation.** Opening three indexes at 100k took 1.90 s. Incremental index builds took 2.21 s ordered, 2.92 s scattered and 2.24 s duplicate-heavy (one observation each). A loader could avoid splits but needs separate occupancy, uniqueness and rollback checks. Defer it. Retain validation on open and generation changes. Neither linear LRU nor parsing dominated the measured fresh path. Replacing LRU, skipping decode checks or retaining parsed inputs adds bookkeeping, corruption risk or memory cost with limited evidence of benefit.
+5. **Build and validation.** Opening three indexes at 100k took 1.90 s. Incremental index builds took 2.21 s ordered, 2.92 s scattered and 2.24 s duplicate-heavy (one observation each). The million-row tree in [Phase 4](../phase4.md) used 12,372 nodes. Building that tree in one transaction exceeds the current 4096-page staging limit. A loader could avoid splits but needs separate occupancy, uniqueness and rollback checks. Defer it. Retain validation on open and generation changes. Neither linear LRU nor parsing dominated the measured fresh path. Replacing LRU, skipping decode checks or retaining parsed inputs adds bookkeeping, corruption risk or memory cost with limited evidence of benefit.
 
 ## Reader throughput
 

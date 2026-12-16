@@ -1,5 +1,7 @@
 # Phase 3 heap experiment • 13 December 2026
 
+**Historical measurement.** Run the commands below in an isolated export of `53a5204` with a fresh target directory. The original timed batches predate WAL. In v0.1.0 each standalone row mutation autocommits, changing both the work and the timing.
+
 How do text size and frame count affect insert, scan and random point throughput? Can the heap refill holes without extending the file? [Workload](../../examples/heap_bench.rs) and [raw samples](phase3.csv) are included. Baseline commit `bba3019` had no typed heap API. These are absolute measurements of the Phase 3 implementation.
 
 ## Reproduce
