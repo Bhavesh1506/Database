@@ -1,4 +1,11 @@
 use super::*;
+
+// A concurrently spawned Unix child can retain another test's file lock
+// between fork and exec, even with close-on-exec. Keep that short interval
+// separate from lock probes. The child still competes with live owners.
+#[cfg(unix)]
+pub(super) static SPAWN: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 #[test]
 fn migrate_legacy_copy_and_exclude_second_writer() {
     let t = Temp::new();
@@ -140,6 +147,8 @@ fn child() {
     panic!("missed fault {point}");
 }
 fn terminate(path: &Path, point: &str) {
+    #[cfg(unix)]
+    let spawning = SPAWN.write().unwrap();
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "disk::crash::child"])
         .env("STRATA_CHILD_PATH", path)
@@ -147,6 +156,8 @@ fn terminate(path: &Path, point: &str) {
         .stdout(std::process::Stdio::null())
         .spawn()
         .unwrap();
+    #[cfg(unix)]
+    drop(spawning);
     let deadline = Instant::now() + LIMIT;
     let status = loop {
         if let Some(s) = child.try_wait().unwrap() {

@@ -68,6 +68,8 @@ pub(super) fn handle(path: &Path, kind: FileKind, create: bool) -> Result<File> 
     let file = options.open(path)?;
     #[cfg(unix)]
     if relational {
+        #[cfg(test)]
+        let _probe = super::crash::SPAWN.read().unwrap();
         file.try_lock().map_err(std::io::Error::from)?;
     }
     Ok(file)
