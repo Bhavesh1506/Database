@@ -1,8 +1,9 @@
 use super::*;
 
-// A concurrently spawned Unix child can retain another test's file lock
-// between fork and exec, even with close-on-exec. Keep that short interval
-// separate from lock probes. The child still competes with live owners.
+// Unix children can inherit another test's locked file. Returning from
+// spawn does not prove all inherited file references have been released.
+// Wait for exit before unrelated tests probe locks in the parent. The
+// child runs an independent test binary and still probes live owners.
 #[cfg(unix)]
 pub(super) static SPAWN: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
@@ -148,7 +149,7 @@ fn child() {
 }
 fn terminate(path: &Path, point: &str) {
     #[cfg(unix)]
-    let spawning = SPAWN.write().unwrap();
+    let _child_lifetime = SPAWN.write().unwrap();
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "disk::crash::child"])
         .env("STRATA_CHILD_PATH", path)
@@ -156,8 +157,6 @@ fn terminate(path: &Path, point: &str) {
         .stdout(std::process::Stdio::null())
         .spawn()
         .unwrap();
-    #[cfg(unix)]
-    drop(spawning);
     let deadline = Instant::now() + LIMIT;
     let status = loop {
         if let Some(s) = child.try_wait().unwrap() {
