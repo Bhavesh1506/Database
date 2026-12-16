@@ -23,13 +23,15 @@ fn scan<'a>(db: &'a Database, path: &Access) -> SqlResult<Stream<'a>> {
 #[derive(Default)]
 struct Budget(usize);
 impl Budget {
-    fn charge(&mut self, row: &Row) -> SqlResult<()> {
-        self.0 += 64
-            + row.len() * std::mem::size_of::<Value>()
+    fn cost(row: &Row) -> usize {
+        64 + row.len() * std::mem::size_of::<Value>()
             + row
                 .iter()
                 .map(|v| if let Value::String(s) = v { s.len() } else { 0 })
-                .sum::<usize>();
+                .sum::<usize>()
+    }
+    fn charge(&mut self, row: &Row) -> SqlResult<()> {
+        self.0 += Self::cost(row);
         if self.0 > 64 * 1024 * 1024 {
             return Err(SqlError::Execution(
                 "materialized data exceeds 64 MiB budget".into(),
@@ -133,12 +135,16 @@ fn select(
         )
     );
     span!("select");
+    let top = q
+        .limit
+        .and_then(|n| n.checked_add(q.offset))
+        .filter(|k| !options.full_sort && !q.sort.is_empty() && (1..=4096).contains(k));
     if explain {
         return Ok(Output::result(
             vec!["logical".into(), "physical".into()],
             vec![vec![
                 Value::String(q.logical()),
-                Value::String(physical::explain(q, &path, &joins)),
+                Value::String(physical::explain(q, &path, &joins, top)),
             ]],
         ));
     }
@@ -161,6 +167,18 @@ fn select(
         stream = join(stream, inner, on, buckets);
     }
     let mut results = Vec::new();
+    // Include the scan ordinal to preserve ties across unstable partitions.
+    type Candidate = (Row, Row, usize);
+    let order = |(a, _, i): &Candidate, (b, _, j): &Candidate| {
+        for ((x, y), (_, desc)) in a.iter().zip(b).zip(&q.sort) {
+            let ord = compare(x, y);
+            if !ord.is_eq() {
+                return if *desc { ord.reverse() } else { ord };
+            }
+        }
+        i.cmp(j)
+    };
+    let mut ordinal = 0usize;
     let mut skip = q.offset;
     let mut emit = |row: &Row, group: &[Row]| -> SqlResult<bool> {
         if !passes(q.having.as_ref(), row, group)? {
@@ -182,7 +200,19 @@ fn select(
             .collect::<SqlResult<Row>>()?;
         budget.charge(&output)?;
         budget.charge(&keys)?;
-        results.push((keys, output));
+        results.push((keys, output, ordinal));
+        ordinal = ordinal
+            .checked_add(1)
+            .ok_or_else(|| SqlError::Execution("too many candidates".into()))?;
+        if let Some(k) = top
+            && results.len() == 2 * k
+        {
+            span!("partition");
+            results.select_nth_unstable_by(k, order);
+            for (keys, row, _) in results.drain(k..) {
+                budget.0 -= Budget::cost(&keys) + Budget::cost(&row);
+            }
+        }
         Ok(q.sort.is_empty() && results.len() == limit)
     };
     if q.aggregate {
@@ -220,15 +250,7 @@ fn select(
     }
     if !q.sort.is_empty() {
         span!("sort");
-        results.sort_by(|(a, _), (b, _)| {
-            for ((x, y), (_, desc)) in a.iter().zip(b).zip(&q.sort) {
-                let ord = compare(x, y);
-                if !ord.is_eq() {
-                    return if *desc { ord.reverse() } else { ord };
-                }
-            }
-            std::cmp::Ordering::Equal
-        });
+        results.sort_unstable_by(order);
     }
     Ok(Output::result(
         columns,
@@ -236,7 +258,7 @@ fn select(
             .into_iter()
             .skip(skip)
             .take(limit)
-            .map(|(_, r)| r)
+            .map(|(_, r, _)| r)
             .collect(),
     ))
 }

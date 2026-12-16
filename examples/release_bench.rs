@@ -145,6 +145,12 @@ fn run(n: usize) -> SqlResult<()> {
                 25,
             ),
             (
+                "full_sort",
+                "select id from a order by r,id limit 25 offset 10".into(),
+                false,
+                25,
+            ),
+            (
                 "join",
                 "select a.id from a join b on a.k=b.k".into(),
                 false,
@@ -165,6 +171,7 @@ fn run(n: usize) -> SqlResult<()> {
             let out = Session::new(&mut db)
                 .force_heap(*heap)
                 .force_nested(*name == "nested")
+                .force_full_sort(*name == "full_sort")
                 .execute(q)?;
             report(&db, n, name, round, start, stats, out.rows.len());
             assert_eq!(out.rows.len(), *expected);

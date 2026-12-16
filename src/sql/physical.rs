@@ -92,6 +92,7 @@ pub fn choose(
 pub(super) struct Options {
     pub heap: bool,
     pub nested: bool,
+    pub full_sort: bool,
 }
 pub(super) type JoinKey = Option<(usize, usize)>;
 fn join_key(e: &Scalar, width: usize) -> JoinKey {
@@ -137,7 +138,7 @@ pub(super) fn joins(db: &Database, q: &Query, force: bool) -> SqlResult<Vec<Join
         })
         .collect()
 }
-pub fn explain(q: &Query, access: &Access, joins: &[JoinKey]) -> String {
+pub fn explain(q: &Query, access: &Access, joins: &[JoinKey], top: Option<usize>) -> String {
     let mut steps = vec![format!("{access:?}")];
     for ((t, _), key) in q.joins.iter().zip(joins) {
         let method = if key.is_some() {
@@ -158,7 +159,7 @@ pub fn explain(q: &Query, access: &Access, joins: &[JoinKey]) -> String {
     }
     steps.push("Project".into());
     if !q.sort.is_empty() {
-        steps.push("Sort".into());
+        steps.push(top.map_or_else(|| "Sort".into(), |k| format!("TopK({k})")));
     }
     if q.offset != 0 {
         steps.push(format!("Offset {}", q.offset));

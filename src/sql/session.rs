@@ -41,6 +41,10 @@ impl<'a> Session<'a> {
         self.options.nested = force;
         self
     }
+    pub fn force_full_sort(mut self, force: bool) -> Self {
+        self.options.full_sort = force;
+        self
+    }
     pub fn execute(&mut self, sql: &str) -> SqlResult<Output> {
         self.db.access()?;
         self.execute_statement(parse(sql)?)
